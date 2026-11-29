@@ -591,9 +591,68 @@ export const generateAnalyticsReport = async (stats: any) => {
   return response.text;
 };
 
+export const getFallbackChatResponse = (
+  message: string,
+  products: Product[] = [],
+  customerInfo?: any,
+  cartItems: any[] = []
+): string => {
+  const msgLower = (message || '').toLowerCase();
+  const userName = customerInfo?.name ? customerInfo.name.split(' ')[0] : 'there';
+  const activeProducts = (products || []).filter(p => p.status === 'Published' || p.stock > 0);
+
+  if (msgLower.includes('track') || msgLower.includes('order') || msgLower.includes('shipping') || msgLower.includes('delivery') || msgLower.includes('where is')) {
+    return `Hey ${userName}! Orders are processed within 24 hours. Delivery takes 2-4 business days in Dhaka and 3-7 days nationwide across Bangladesh. You can track your order status anytime using the Track Order tab in the menu!`;
+  }
+
+  if (msgLower.includes('return') || msgLower.includes('refund') || msgLower.includes('exchange')) {
+    return `We offer a 7-day technical verification return window on all unworn items with original tags attached. Reach out to our team here with your Order ID and we'll process your return or exchange immediately!`;
+  }
+
+  if (msgLower.includes('payment') || msgLower.includes('pay') || msgLower.includes('advance') || msgLower.includes('bkash') || msgLower.includes('nagad') || msgLower.includes('rocket') || msgLower.includes('cod')) {
+    return `To secure limited-run streetwear specimens, we require a 50% advance via bKash, Nagad, Rocket, or Card, with the remaining 50% paid upon delivery. This guarantees your exclusive size reservation!`;
+  }
+
+  if (msgLower.includes('size') || msgLower.includes('sizing') || msgLower.includes('fit') || msgLower.includes('chart') || msgLower.includes('measure')) {
+    return `Our streetwear garments feature an engineered boxy, relaxed oversized drop-shoulder fit. If you prefer a tailored look, choose your standard size; for a statement oversized silhouette, size up one step. Check any product card for its interactive Size Chart!`;
+  }
+
+  const foundProduct = activeProducts.find(p => msgLower.includes(p.name.toLowerCase()));
+  if (foundProduct) {
+    return `The **${foundProduct.name}** is currently ${foundProduct.stock > 0 ? `in stock (${foundProduct.stock} units left)` : 'selling fast'} for ৳${foundProduct.price}. It's one of our standout pieces in the ${foundProduct.category} line! Would you like me to reserve your size?`;
+  }
+
+  if (msgLower.includes('hoodie') || msgLower.includes('hoodies')) {
+    const hoodies = activeProducts.filter(p => p.category?.toLowerCase().includes('hoodie'));
+    if (hoodies.length > 0) {
+      return `Our heavyweight graphic hoodies are in high demand right now! Check out the **${hoodies[0].name}** (৳${hoodies[0].price}). Made with 420+ GSM premium fleece for that perfect structured drape.`;
+    }
+  }
+
+  if (msgLower.includes('tee') || msgLower.includes('t-shirt') || msgLower.includes('shirt')) {
+    const tees = activeProducts.filter(p => p.category?.toLowerCase().includes('t-shirt') || p.category?.toLowerCase().includes('tee'));
+    if (tees.length > 0) {
+      return `Our heavyweight streetwear tees feature custom drop-shoulder cuts and screen-printed graphics. Check out the **${tees[0].name}** (৳${tees[0].price}) in our catalog!`;
+    }
+  }
+
+  if (cartItems.length > 0 && (msgLower.includes('cart') || msgLower.includes('checkout') || msgLower.includes('buy'))) {
+    return `You currently have ${cartItems.length} item(s) in your bag! Tap the cart icon at the top right anytime to finalize your reservation with our 50% advance drop system.`;
+  }
+
+  if (activeProducts.length > 0) {
+    const featured = activeProducts[0];
+    return `Yo ${userName}! Welcome to StreetThreadX. We engineer limited-edition streetwear drops with custom cuts and heavyweight fabrics. Trending right now is our **${featured.name}** (${featured.category}, ৳${featured.price}). How can I help level up your fit today?`;
+  }
+
+  return `Welcome to StreetThreadX! We specialize in premium limited-drop streetwear, custom hoodies, and oversized essentials. Feel free to ask about our current drop, sizing, 50% advance payments, or delivery timelines!`;
+};
+
 export const generateChatAgentResponse = async (message: string, products: Product[], customerInfo?: any, cartItems: any[] = [], imageBase64DataUrl?: string) => {
   const customAi = await getAiClient();
-  if (!customAi) throw new Error("GEMINI_API_KEY_NOT_CONFIGURED");
+  if (!customAi) {
+    return getFallbackChatResponse(message, products, customerInfo, cartItems);
+  }
   
   try {
     const cartSummary = cartItems.length > 0 
@@ -720,19 +779,13 @@ ${productCatalogContext}`;
           tools,
         }
       });
-      return secondResponse.text;
+      return secondResponse.text || getFallbackChatResponse(message, products, customerInfo, cartItems);
     }
 
-    return response.text;
+    return response.text || getFallbackChatResponse(message, products, customerInfo, cartItems);
   } catch (error: any) {
-    console.error("CHAT_AGENT_ERROR:", error);
-    if (error.message?.includes('429') || error.message?.includes('exhausted')) {
-      throw new Error("AI_QUOTA_EXCEEDED: Our stylists are currently processing other VIP orders. Please send your signal again in 60 seconds.");
-    }
-    if (error.message?.includes('503') || error.message?.includes('high demand') || error.message?.includes('UNAVAILABLE')) {
-      throw new Error("AI_SERVICE_UNAVAILABLE: The StreetThreadX neural link is experiencing heavy VIP traffic. Please try again in a few moments.");
-    }
-    throw new Error(`AI_CHAT_ERROR: ${error.message}`);
+    console.warn("Gemini chat generation warning, using fallback response:", error?.message);
+    return getFallbackChatResponse(message, products, customerInfo, cartItems);
   }
 };
 

@@ -1,9 +1,13 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Customer, Order, Product, ViewState } from '../types';
+import { Customer, Order, OrderItem, Product, ViewState, PriceAlert, RestockAlert } from '../types';
 import { collection, query, where, getDocs, doc, setDoc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL, uploadBytesResumable } from 'firebase/storage';
 import { db, storage } from '../firebase';
+import { priceAlertService } from '../services/priceAlertService';
+import { restockAlertService } from '../services/restockAlertService';
+import { fetchOrdersByCustomerEmail } from '../services/orderService';
 import { OrderTimeline } from './OrderTimeline';
+import { PurchaseTrendsSection } from './PurchaseTrendsSection';
 import { QRCodeSVG } from 'qrcode.react';
 import { 
   ResponsiveContainer, 
@@ -11,13 +15,19 @@ import {
   Area, 
   BarChart, 
   Bar, 
+  LineChart,
+  Line,
+  ComposedChart,
+  ReferenceLine,
   XAxis, 
   YAxis, 
   CartesianGrid, 
   Tooltip,
   Legend
 } from 'recharts';
-import { TrendingUp, ShoppingBag, CreditCard, DollarSign, Camera, RefreshCw, Check, X } from 'lucide-react';
+import { TrendingUp, ShoppingBag, CreditCard, DollarSign, Camera, RefreshCw, Check, X, Calendar, ArrowUpRight, BarChart2, Activity, Award, Sparkles, Layers, ChevronDown, Bell, BellRing, Trash2, PackageCheck, RotateCcw, Printer, Link2 } from 'lucide-react';
+import { generateSimplifiedInvoicePdf } from '../utils/invoicePdf';
+import { buildOrderTrackingUrl, copyOrderTrackingLink } from '../utils/trackingLink';
 
 interface Props {
   customerInfo: { 
@@ -37,7 +47,38 @@ interface Props {
   onUpdateCustomerInfo?: (updatedData: any) => void;
   onCancelOrder?: (orderId: string) => Promise<void>;
   onOpenSmartPreview?: (order: Order) => void;
+  onReorderOrder?: (order: Order) => boolean | void | Promise<boolean | void>;
+  onReorderItem?: (item: OrderItem, orderId?: string) => boolean | void | Promise<boolean | void>;
 }
+
+const CustomSpendingTooltip: React.FC<any> = ({ active, payload, isDarkMode }) => {
+  if (active && payload && payload.length) {
+    const data = payload[0].payload;
+    return (
+      <div className={`p-3 border shadow-2xl font-mono text-[10px] space-y-1.5 min-w-[200px] ${
+        isDarkMode ? 'bg-zinc-950/95 border-[#0055ff]/40 text-white shadow-black/80' : 'bg-white border-zinc-300 text-zinc-900'
+      }`}>
+        <div className="font-bold border-b border-zinc-800 pb-1 flex items-center justify-between gap-4">
+          <span className="uppercase text-[#0055ff]">{data.month}</span>
+          <span className="text-[8.5px] text-zinc-400">{data.yearMonth}</span>
+        </div>
+        <div className="flex justify-between gap-4">
+          <span className="text-zinc-400">Monthly Spending:</span>
+          <span className="font-bold text-white">৳{Number(data.spending).toLocaleString()}</span>
+        </div>
+        <div className="flex justify-between gap-4">
+          <span className="text-zinc-400">Cumulative Total:</span>
+          <span className="font-bold text-emerald-400">৳{Number(data.cumulative).toLocaleString()}</span>
+        </div>
+        <div className="flex justify-between gap-4 pt-1 border-t border-zinc-800/60 text-[9px]">
+          <span className="text-zinc-400">Orders:</span>
+          <span className="font-bold text-[#0055ff]">{data.count} order{data.count !== 1 ? 's' : ''}</span>
+        </div>
+      </div>
+    );
+  }
+  return null;
+};
 
 const CustomerProfile: React.FC<Props> = ({ 
   customerInfo, 
@@ -47,7 +88,9 @@ const CustomerProfile: React.FC<Props> = ({
   isDarkMode, 
   onUpdateCustomerInfo, 
   onCancelOrder,
-  onOpenSmartPreview
+  onOpenSmartPreview,
+  onReorderOrder,
+  onReorderItem
 }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState(customerInfo.name || '');
@@ -70,6 +113,114 @@ const CustomerProfile: React.FC<Props> = ({
   const [editingNotesOrderId, setEditingNotesOrderId] = useState<string | null>(null);
   const [editingNotesText, setEditingNotesText] = useState('');
   const [savingNotesOrderId, setSavingNotesOrderId] = useState<string | null>(null);
+
+  // Historical Spending Trend Controls
+  const [spendingTimeframe, setSpendingTimeframe] = useState<'3M' | '6M' | '1Y' | 'ALL'>('6M');
+  const [spendingChartType, setSpendingChartType] = useState<'cumulative' | 'monthly' | 'dual'>('cumulative');
+
+  // Price Drop Alerts & Size Restock Alerts Subscriptions
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlert[]>([]);
+  const [removingAlertId, setRemovingAlertId] = useState<string | null>(null);
+  const [restockAlerts, setRestockAlerts] = useState<RestockAlert[]>([]);
+  const [removingRestockAlertId, setRemovingRestockAlertId] = useState<string | null>(null);
+
+  // Recent Orders Firestore Sync & Re-Order Feedback
+  const [syncedFirestoreOrders, setSyncedFirestoreOrders] = useState<Order[]>([]);
+  const [isSyncingOrders, setIsSyncingOrders] = useState(false);
+  const [reorderedOrderId, setReorderedOrderId] = useState<string | null>(null);
+  const [reorderedItemKey, setReorderedItemKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isCancelled = false;
+    if (!customerInfo?.email) {
+      setPriceAlerts([]);
+      setRestockAlerts([]);
+      setSyncedFirestoreOrders([]);
+      return;
+    }
+    const unsubPrice = priceAlertService.subscribeToUserPriceAlerts(customerInfo.email, setPriceAlerts);
+    const unsubRestock = restockAlertService.subscribeToUserRestockAlerts(customerInfo.email, setRestockAlerts);
+
+    fetchOrdersByCustomerEmail(customerInfo.email)
+      .then((fetched) => {
+        if (!isCancelled) {
+          setSyncedFirestoreOrders(fetched);
+        }
+      })
+      .catch((err) => {
+        console.warn('Direct Firestore order sync skipped or failed:', err);
+      });
+
+    return () => {
+      isCancelled = true;
+      unsubPrice();
+      unsubRestock();
+    };
+  }, [customerInfo?.email]);
+
+  const handleRefreshOrders = async () => {
+    if (!customerInfo?.email || isSyncingOrders) return;
+    setIsSyncingOrders(true);
+    try {
+      const fetched = await fetchOrdersByCustomerEmail(customerInfo.email);
+      setSyncedFirestoreOrders(fetched);
+      setSuccessMsg('Recent orders synced with Firestore.');
+      setTimeout(() => setSuccessMsg(''), 2500);
+    } catch (err: any) {
+      setErrorMsg('Unable to refresh Firestore orders right now.');
+      setTimeout(() => setErrorMsg(''), 3500);
+    } finally {
+      setIsSyncingOrders(false);
+    }
+  };
+
+  const handleOneClickReorder = async (order: Order) => {
+    if (!onReorderOrder) return;
+    const result = await onReorderOrder(order);
+    if (result !== false) {
+      setReorderedOrderId(order.id);
+      setTimeout(() => {
+        setReorderedOrderId((prev) => (prev === order.id ? null : prev));
+      }, 1800);
+    }
+  };
+
+  const handleSingleItemReorder = async (item: OrderItem, orderId: string, itemKey: string) => {
+    if (!onReorderItem) return;
+    const result = await onReorderItem(item, orderId);
+    if (result !== false) {
+      setReorderedItemKey(itemKey);
+      setTimeout(() => {
+        setReorderedItemKey((prev) => (prev === itemKey ? null : prev));
+      }, 1600);
+    }
+  };
+
+  const handleRemovePriceAlert = async (alertId: string) => {
+    try {
+      setRemovingAlertId(alertId);
+      await priceAlertService.removePriceAlert(alertId);
+      setSuccessMsg('Price drop alert removed.');
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to remove price drop alert.');
+    } finally {
+      setRemovingAlertId(null);
+    }
+  };
+
+  const handleRemoveRestockAlert = async (alertId: string) => {
+    try {
+      setRemovingRestockAlertId(alertId);
+      await restockAlertService.removeRestockAlert(alertId);
+      setSuccessMsg('Size restock alert removed.');
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to remove size restock alert.');
+    } finally {
+      setRemovingRestockAlertId(null);
+    }
+  };
 
   const toggleOrderExpand = (orderId: string) => {
     if (expandedOrderId === orderId) {
@@ -95,10 +246,11 @@ const CustomerProfile: React.FC<Props> = ({
 
   const handleShareOrder = async (order: Order) => {
     try {
+      const trackingUrl = buildOrderTrackingUrl(order.id);
       const shareData = {
         title: `Order Request: ${order.id}`,
         text: `My order ${order.id} is currently ${order.status}. Total: ৳${order.total.toLocaleString()}.`,
-        url: `${window.location.origin}/?view=TRACK_ORDER&orderId=${order.id}`
+        url: trackingUrl
       };
       if (navigator.share && navigator.canShare && navigator.canShare(shareData)) {
         await navigator.share(shareData);
@@ -125,6 +277,38 @@ const CustomerProfile: React.FC<Props> = ({
       setErrorMsg(err.message || 'Failed to update order notes.');
     } finally {
       setSavingNotesOrderId(null);
+    }
+  };
+
+  const [printingInvoiceOrderId, setPrintingInvoiceOrderId] = useState<string | null>(null);
+  const [copiedTrackingOrderId, setCopiedTrackingOrderId] = useState<string | null>(null);
+
+  const handleCopyTrackingLink = async (order: Order) => {
+    try {
+      await copyOrderTrackingLink(order.id);
+      setCopiedTrackingOrderId(order.id);
+      setSuccessMsg(`Tracking link copied for #${order.id}`);
+      setTimeout(() => {
+        setCopiedTrackingOrderId((prev) => (prev === order.id ? null : prev));
+        setSuccessMsg('');
+      }, 2500);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to copy tracking link.');
+      setTimeout(() => setErrorMsg(''), 3000);
+    }
+  };
+
+  const handlePrintInvoice = async (order: Order) => {
+    try {
+      setPrintingInvoiceOrderId(order.id);
+      await generateSimplifiedInvoicePdf(order, products);
+      setSuccessMsg(`Printer-friendly invoice PDF generated for #${order.id}`);
+      setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to generate simplified invoice PDF.');
+      setTimeout(() => setErrorMsg(''), 4000);
+    } finally {
+      setPrintingInvoiceOrderId(null);
     }
   };
 
@@ -600,38 +784,89 @@ const CustomerProfile: React.FC<Props> = ({
   };
 
   const customerOrders = useMemo(() => {
-    return [...orders]
-      .filter(o => o.customerEmail.toLowerCase() === customerInfo.email.toLowerCase())
+    const mergedMap = new Map<string, Order>();
+    syncedFirestoreOrders.forEach((o) => {
+      if (o?.id) mergedMap.set(o.id, o);
+    });
+    orders.forEach((o) => {
+      if (o?.id) mergedMap.set(o.id, o);
+    });
+
+    return Array.from(mergedMap.values())
+      .filter(o => o.customerEmail?.toLowerCase() === customerInfo.email.toLowerCase())
       .sort((a, b) => {
         const dateA = new Date(`${a.date} ${a.time || '00:00'}`).getTime();
         const dateB = new Date(`${b.date} ${b.time || '00:00'}`).getTime();
-        return dateB - dateA;
+        return (isNaN(dateB) ? 0 : dateB) - (isNaN(dateA) ? 0 : dateA);
       });
-  }, [orders, customerInfo.email]);
+  }, [orders, syncedFirestoreOrders, customerInfo.email]);
 
-  const { chartData, totalSpent, activeOrderCount, averageOrderValue } = useMemo(() => {
-    const months: { month: string; yearMonth: string; spending: number; count: number }[] = [];
+  const recentOrders = useMemo(() => customerOrders.slice(0, 5), [customerOrders]);
+
+  const getOrderAvailabilitySummary = (order: Order) => {
+    const lineItems = order.orderItems || [];
+    const itemsMeta = lineItems.map((item) => {
+      const product = products.find((p) => p.id === item.productId);
+      if (!product || product.status === 'Draft') {
+        return { item, product: undefined, availableStock: 0, isAvailable: false, currentPrice: item.price };
+      }
+      const size = item.variant?.size || product.sizes?.[0] || 'M';
+      const color = item.variant?.color || product.colors?.[0];
+      const variant = product.variants?.find((v) => v.size === size && (color ? v.color === color : true));
+      const availableStock = variant ? variant.stock : product.stock;
+      return {
+        item,
+        product,
+        availableStock,
+        isAvailable: availableStock > 0,
+        currentPrice: product.price,
+      };
+    });
+    const availableItems = itemsMeta.filter((m) => m.isAvailable).length;
+    const totalUnits = lineItems.reduce((sum, li) => sum + (li.quantity || 1), 0);
+    return {
+      totalItems: lineItems.length,
+      availableItems,
+      totalUnits,
+      itemsMeta,
+    };
+  };
+
+  const { 
+    chartData, 
+    totalSpent, 
+    activeOrderCount, 
+    averageOrderValue,
+    highestSpendingMonth,
+    latestMonthGrowth,
+    averageMonthlySpending,
+    tierInfo
+  } = useMemo(() => {
+    // Determine how many months to generate based on spendingTimeframe
+    const numMonths = spendingTimeframe === '3M' ? 3 : spendingTimeframe === '6M' ? 6 : spendingTimeframe === '1Y' ? 12 : 24;
     const now = new Date();
+    const monthsMap = new Map<string, { month: string; yearMonth: string; spending: number; count: number; cumulative: number }>();
     
-    // Create list of last 6 months backwards
-    for (let i = 5; i >= 0; i--) {
+    // Build chronological slots from past to present
+    for (let i = numMonths - 1; i >= 0; i--) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+      const label = d.toLocaleString('en-US', { month: 'short', year: numMonths > 6 ? '2-digit' : undefined });
       const yearMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      months.push({
+      monthsMap.set(yearMonth, {
         month: label,
         yearMonth,
         spending: 0,
-        count: 0
+        count: 0,
+        cumulative: 0
       });
     }
 
     let spent = 0;
     let count = 0;
 
+    // Process all non-cancelled orders for this customer
     customerOrders.forEach(order => {
       if (order.status === 'CANCELLED') return;
-      
       spent += order.total;
       count += 1;
 
@@ -639,10 +874,19 @@ const CustomerProfile: React.FC<Props> = ({
         const d = new Date(order.date);
         if (!isNaN(d.getTime())) {
           const yearMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          const slot = months.find(m => m.yearMonth === yearMonth);
-          if (slot) {
+          if (monthsMap.has(yearMonth)) {
+            const slot = monthsMap.get(yearMonth)!;
             slot.spending += order.total;
             slot.count += 1;
+          } else if (spendingTimeframe === 'ALL') {
+            const label = d.toLocaleString('en-US', { month: 'short', year: '2-digit' });
+            monthsMap.set(yearMonth, {
+              month: label,
+              yearMonth,
+              spending: order.total,
+              count: 1,
+              cumulative: 0
+            });
           }
         }
       } catch (err) {
@@ -650,15 +894,83 @@ const CustomerProfile: React.FC<Props> = ({
       }
     });
 
+    // Convert map to sorted array and compute cumulative sum
+    const sortedTimeline = Array.from(monthsMap.values()).sort((a, b) => a.yearMonth.localeCompare(b.yearMonth));
+    let runningTotal = 0;
+    let maxSpending = { month: 'N/A', amount: 0 };
+
+    const enrichedData = sortedTimeline.map(item => {
+      runningTotal += item.spending;
+      if (item.spending > maxSpending.amount) {
+        maxSpending = { month: item.month, amount: item.spending };
+      }
+      return {
+        ...item,
+        cumulative: runningTotal,
+        averageOrderValue: item.count > 0 ? Math.round(item.spending / item.count) : 0
+      };
+    });
+
     const aov = count > 0 ? Math.round(spent / count) : 0;
+    const avgMonthly = enrichedData.length > 0 ? Math.round(spent / enrichedData.length) : 0;
+
+    // Growth calculation between last two periods
+    let growthRate: number | null = null;
+    if (enrichedData.length >= 2) {
+      const prev = enrichedData[enrichedData.length - 2].spending;
+      const curr = enrichedData[enrichedData.length - 1].spending;
+      if (prev > 0) {
+        growthRate = Math.round(((curr - prev) / prev) * 100);
+      } else if (curr > 0) {
+        growthRate = 100;
+      }
+    }
+
+    // Determine customer VIP tier based on total spent
+    let tier = {
+      name: 'Standard Customer',
+      color: 'text-zinc-400',
+      border: 'border-zinc-800',
+      badge: 'bg-zinc-800/60 text-zinc-300',
+      perk: 'Standard Benefits'
+    };
+    if (spent >= 75000) {
+      tier = {
+        name: 'Black Nexus VIP',
+        color: 'text-[#0055ff]',
+        border: 'border-[#0055ff]/50',
+        badge: 'bg-[#0055ff]/15 text-[#0055ff] border border-[#0055ff]/40',
+        perk: '15% Off VIP Priority Dispatch'
+      };
+    } else if (spent >= 30000) {
+      tier = {
+        name: 'Platinum Vanguard',
+        color: 'text-emerald-400',
+        border: 'border-emerald-500/50',
+        badge: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/40',
+        perk: '10% Off Private Drop Access'
+      };
+    } else if (spent >= 10000) {
+      tier = {
+        name: 'Gold Enthusiast',
+        color: 'text-amber-400',
+        border: 'border-amber-500/50',
+        badge: 'bg-amber-500/15 text-amber-400 border border-amber-500/40',
+        perk: '5% Off Streetwear Perks'
+      };
+    }
 
     return {
-      chartData: months,
+      chartData: enrichedData,
       totalSpent: spent,
       activeOrderCount: count,
-      averageOrderValue: aov
+      averageOrderValue: aov,
+      highestSpendingMonth: maxSpending,
+      latestMonthGrowth: growthRate,
+      averageMonthlySpending: avgMonthly,
+      tierInfo: tier
     };
-  }, [customerOrders]);
+  }, [customerOrders, spendingTimeframe]);
 
   return (
     <div className={`min-h-screen ${isDarkMode ? 'bg-[#020202] text-white' : 'bg-white text-black'}`}>
@@ -916,127 +1228,821 @@ const CustomerProfile: React.FC<Props> = ({
 
           {/* Orders Hub */}
           <div className="lg:col-span-2 space-y-8">
-            {/* Visual Analytics Dashboard Section */}
-            <div className={`p-6 border ${isDarkMode ? 'bg-zinc-900/20 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} space-y-6`}>
-              <h2 className="text-xs font-black uppercase tracking-widest border-b border-zinc-800 pb-4 flex items-center justify-between">
-                <span>6-Month_Metrics_Dashboard</span>
-                <span className="text-[10px] font-mono text-[#0055ff] lowercase">real-time sync</span>
-              </h2>
-
-              {/* Stat Cards Row */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className={`p-4 border ${isDarkMode ? 'bg-black/40 border-zinc-800' : 'bg-white border-zinc-150'} flex items-center gap-3`}>
-                  <div className="p-2 bg-[#0055ff]/10 text-[#0055ff] rounded">
-                    <DollarSign className="w-4 h-4" />
+            {/* Recent Orders Quick Re-Order Panel */}
+            <section
+              id="customer-recent-orders-panel"
+              data-testid="customer-recent-orders-panel"
+              className={`p-6 sm:p-8 border rounded-none transition-all ${
+                isDarkMode
+                  ? 'bg-gradient-to-b from-zinc-900/40 via-zinc-900/20 to-zinc-950/60 border-zinc-800/80 shadow-[0_4px_24px_rgba(0,0,0,0.3)]'
+                  : 'bg-white border-zinc-200/90 shadow-[0_4px_24px_rgba(0,0,0,0.03)]'
+              } space-y-6`}
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-800/60 pb-5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-[#0055ff]/10 text-[#4da6ff] rounded-sm">
+                      <RotateCcw className="w-4 h-4" />
+                    </div>
+                    <h2 className={`text-base sm:text-lg font-black uppercase tracking-tight ${isDarkMode ? 'text-white' : 'text-zinc-900'}`}>
+                      Recent Orders Hub
+                    </h2>
+                    {customerOrders.length > 0 && (
+                      <span className="text-[11px] font-mono text-zinc-400 tabular-nums px-2 py-0.5 bg-zinc-800/40 border border-zinc-700/50">
+                        {recentOrders.length} of {customerOrders.length}
+                      </span>
+                    )}
                   </div>
-                  <div>
-                    <div className="text-[9px] font-black uppercase text-zinc-500 tracking-wider">Total Spent</div>
-                    <div className="text-base font-black mt-0.5">৳{totalSpent.toLocaleString()}</div>
-                  </div>
+                  <p className="text-xs text-zinc-400 max-w-xl">
+                    Inspect past purchases, track live delivery journeys, and reorder items instantly with real-time stock verification.
+                  </p>
                 </div>
 
-                <div className={`p-4 border ${isDarkMode ? 'bg-black/40 border-zinc-800' : 'bg-white border-zinc-150'} flex items-center gap-3`}>
-                  <div className="p-2 bg-emerald-500/10 text-emerald-500 rounded">
-                    <ShoppingBag className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="text-[9px] font-black uppercase text-zinc-500 tracking-wider">Active Orders</div>
-                    <div className="text-base font-black mt-0.5">{activeOrderCount}</div>
-                  </div>
-                </div>
-
-                <div className={`p-4 border ${isDarkMode ? 'bg-black/40 border-zinc-800' : 'bg-white border-zinc-150'} flex items-center gap-3`}>
-                  <div className="p-2 bg-purple-500/10 text-purple-500 rounded">
-                    <TrendingUp className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="text-[9px] font-black uppercase text-zinc-500 tracking-wider">Avg Order Value</div>
-                    <div className="text-base font-black mt-0.5">৳{averageOrderValue.toLocaleString()}</div>
-                  </div>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRefreshOrders}
+                    disabled={isSyncingOrders}
+                    className={`inline-flex items-center gap-2 px-3.5 py-2 border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                      isDarkMode
+                        ? 'border-zinc-700 text-zinc-200 hover:border-[#0055ff] hover:text-white bg-zinc-900'
+                        : 'border-zinc-300 text-zinc-800 hover:bg-zinc-100 bg-white'
+                    }`}
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingOrders ? 'animate-spin text-[#0055ff]' : ''}`} />
+                    <span>{isSyncingOrders ? 'Syncing...' : 'Refresh Orders'}</span>
+                  </button>
+                  {customerOrders.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        document.getElementById('customer-order-history-section')?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 border border-[#0055ff]/50 text-[#4da6ff] hover:bg-[#0055ff] hover:text-white text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <span>View All Orders ({customerOrders.length})</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Charts Grid */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* Spending Area Chart */}
-                <div className={`p-4 border ${isDarkMode ? 'bg-black/30 border-zinc-800' : 'bg-white border-zinc-200'}`}>
-                  <h3 className="text-[10px] font-black uppercase text-zinc-400 tracking-widest mb-4">Spending Trends</h3>
-                  <div className="h-44 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#1f1f23' : '#e4e4e7'} vertical={false} />
-                        <XAxis 
-                          dataKey="month" 
-                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
-                          fontSize={9} 
-                          tickLine={false} 
-                          axisLine={false} 
-                        />
-                        <YAxis 
-                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
-                          fontSize={9} 
-                          tickLine={false} 
-                          axisLine={false} 
-                          tickFormatter={(value) => `৳${value}`}
-                        />
-                        <Tooltip 
-                          contentStyle={{ 
-                            backgroundColor: isDarkMode ? '#09090b' : '#ffffff', 
-                            borderColor: isDarkMode ? '#27272a' : '#e4e4e7',
-                            color: isDarkMode ? '#ffffff' : '#000000',
-                            fontSize: '11px',
-                            fontFamily: 'monospace'
-                          }} 
-                          formatter={(value: any) => [`৳${Number(value).toLocaleString()}`, 'Spending']}
-                          labelStyle={{ fontWeight: 'bold' }}
-                        />
-                        <Bar dataKey="spending" fill="#0055ff" radius={[1, 1, 0, 0]} maxBarSize={20} />
-                      </BarChart>
-                    </ResponsiveContainer>
+              {recentOrders.length === 0 ? (
+                <div className={`text-center py-12 px-6 border border-dashed ${isDarkMode ? 'border-zinc-800 bg-zinc-950/40' : 'border-zinc-300 bg-zinc-50'}`}>
+                  <ShoppingBag className="w-8 h-8 text-zinc-500 mx-auto mb-3" />
+                  <p className={`text-xs font-bold uppercase tracking-wider mb-1 ${isDarkMode ? 'text-zinc-200' : 'text-zinc-800'}`}>
+                    No Recent Orders Placed
+                  </p>
+                  <p className="text-xs text-zinc-500 max-w-sm mx-auto mb-5 leading-relaxed">
+                    Once you check out items from the catalog, your live order history and tracking tools will populate here.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onNavigateBack}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0055ff] hover:bg-blue-600 text-white text-[10px] font-black uppercase tracking-widest transition-colors whitespace-nowrap cursor-pointer shadow-md shadow-[#0055ff]/20"
+                  >
+                    <span>Browse Store Catalog</span>
+                    <ArrowUpRight className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {recentOrders.map((order) => {
+                    const summary = getOrderAvailabilitySummary(order);
+                    const hasLineItems = summary.totalItems > 0;
+                    const canReorderAny = hasLineItems && summary.availableItems > 0 && Boolean(onReorderOrder);
+                    const isRecentlyAdded = reorderedOrderId === order.id;
+
+                    return (
+                      <div
+                        key={`recent-${order.id}`}
+                        data-testid={`recent-order-card-${order.id}`}
+                        className={`border transition-colors ${
+                          isDarkMode
+                            ? 'bg-black/40 border-zinc-800 hover:border-zinc-700'
+                            : 'bg-white border-zinc-200 hover:border-zinc-300'
+                        }`}
+                      >
+                        {/* Order Metadata Header */}
+                        <div className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3 ${isDarkMode ? 'border-zinc-800/80 bg-zinc-950/50' : 'border-zinc-200 bg-zinc-50/70'}`}>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                            <span className={`text-xs font-mono font-bold tracking-wider tabular-nums ${isDarkMode ? 'text-white' : 'text-zinc-900'}`}>
+                              #{order.id}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400 font-mono tabular-nums">
+                              <Calendar className="w-3 h-3 text-zinc-500" />
+                              {order.date}{order.time ? ` · ${order.time}` : ''}
+                            </span>
+                            <span
+                              className={`text-[10px] font-black uppercase px-2 py-0.5 whitespace-nowrap ${
+                                order.status === 'DELIVERED'
+                                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                                  : order.status === 'SHIPPED'
+                                  ? 'bg-blue-500/10 text-blue-400 border border-blue-500/20'
+                                  : order.status === 'CANCELLED'
+                                  ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
+                                  : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
+                              }`}
+                            >
+                              {order.status}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 tabular-nums">
+                            {hasLineItems && (
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  summary.availableItems === summary.totalItems
+                                    ? 'text-emerald-400'
+                                    : summary.availableItems > 0
+                                    ? 'text-amber-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {summary.availableItems}/{summary.totalItems} in stock
+                              </span>
+                            )}
+                            <span className={`text-sm font-black tabular-nums ${isDarkMode ? 'text-white' : 'text-zinc-900'}`}>
+                              ৳{order.total.toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Purchased Items Preview */}
+                        <div className="p-4 space-y-2.5">
+                          {hasLineItems ? (
+                            <div className="space-y-2">
+                              {summary.itemsMeta.slice(0, 3).map((meta, idx) => {
+                                const { item, product, isAvailable, availableStock, currentPrice } = meta;
+                                const itemKey = `${order.id}-${item.productId}-${idx}`;
+                                const isItemAdded = reorderedItemKey === itemKey;
+                                const thumb = product?.images?.[0];
+
+                                return (
+                                  <div
+                                    key={itemKey}
+                                    className={`flex items-center justify-between gap-3 p-2.5 border ${
+                                      isDarkMode ? 'bg-zinc-950/60 border-zinc-800/80' : 'bg-zinc-50 border-zinc-200/80'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0">
+                                      {thumb ? (
+                                        <img
+                                          loading="lazy"
+                                          src={thumb}
+                                          alt={item.name}
+                                          referrerPolicy="no-referrer"
+                                          className="w-10 h-10 object-cover border border-zinc-800 shrink-0"
+                                        />
+                                      ) : (
+                                        <div className="w-10 h-10 bg-zinc-900 border border-zinc-800 flex items-center justify-center shrink-0 text-zinc-600">
+                                          <ShoppingBag className="w-4 h-4" />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0">
+                                        <p className={`text-xs font-bold uppercase truncate ${isDarkMode ? 'text-zinc-100' : 'text-zinc-900'}`}>
+                                          {product?.name || item.name}
+                                        </p>
+                                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-mono text-zinc-400 tabular-nums mt-0.5">
+                                          <span>Qty: {item.quantity}</span>
+                                          {item.variant?.size && <span>Size: {item.variant.size}</span>}
+                                          {item.variant?.color && <span>Color: {item.variant.color}</span>}
+                                          <span className={isDarkMode ? 'text-zinc-300' : 'text-zinc-700'}>
+                                            ৳{currentPrice.toLocaleString()}
+                                          </span>
+                                          <span className={isAvailable ? 'text-emerald-400' : 'text-rose-400'}>
+                                            {isAvailable ? `${availableStock} left` : product ? 'Out of stock' : 'Unavailable'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {summary.totalItems > 1 && onReorderItem && (
+                                      <button
+                                        type="button"
+                                        disabled={!isAvailable}
+                                        onClick={() => handleSingleItemReorder(item, order.id, itemKey)}
+                                        className={`px-2.5 py-1 text-[9px] font-black uppercase tracking-wider border transition-colors whitespace-nowrap shrink-0 ${
+                                          isItemAdded
+                                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                                            : isAvailable
+                                            ? 'border-zinc-700 text-zinc-300 hover:border-[#0055ff] hover:text-white hover:bg-[#0055ff]'
+                                            : 'border-zinc-800 text-zinc-600 cursor-not-allowed'
+                                        }`}
+                                      >
+                                        {isItemAdded ? 'Added' : 'Buy Item'}
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+
+                              {summary.totalItems > 3 && (
+                                <p className="text-[10px] font-mono text-zinc-400 pl-1">
+                                  + {summary.totalItems - 3} more item{summary.totalItems - 3 === 1 ? '' : 's'} in this order
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] font-mono text-zinc-500 py-1">
+                              {order.items || 0} item{(order.items || 0) === 1 ? '' : 's'} recorded in summary (line-item details unavailable for one-click reorder).
+                            </p>
+                          )}
+
+                          {/* Action Bar */}
+                          <div className="pt-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {onOpenSmartPreview && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenSmartPreview(order)}
+                                  className={`px-3 py-1.5 border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${
+                                    isDarkMode
+                                      ? 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-600'
+                                      : 'border-zinc-300 text-zinc-600 hover:text-zinc-900'
+                                  }`}
+                                >
+                                  Inspect Order
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedOrderId(order.id);
+                                  document.getElementById(`order-history-card-${order.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                }}
+                                className={`px-3 py-1.5 border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap ${
+                                  isDarkMode
+                                    ? 'border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-600'
+                                    : 'border-zinc-300 text-zinc-600 hover:text-zinc-900'
+                                }`}
+                              >
+                                Full Timeline
+                              </button>
+                              <button
+                                type="button"
+                                disabled={printingInvoiceOrderId === order.id}
+                                onClick={() => handlePrintInvoice(order)}
+                                data-testid={`recent-print-invoice-${order.id}`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                                  isDarkMode
+                                    ? 'border-zinc-800 text-zinc-300 hover:text-white hover:border-[#0055ff]'
+                                    : 'border-zinc-300 text-zinc-700 hover:text-zinc-900 hover:border-zinc-900'
+                                }`}
+                                title="Generate simplified, printer-friendly PDF invoice"
+                              >
+                                <Printer className="w-3 h-3" />
+                                <span>{printingInvoiceOrderId === order.id ? 'Generating...' : 'Print Invoice'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleCopyTrackingLink(order)}
+                                data-testid={`recent-copy-tracking-link-${order.id}`}
+                                className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer ${
+                                  copiedTrackingOrderId === order.id
+                                    ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400'
+                                    : isDarkMode
+                                    ? 'border-zinc-800 text-zinc-300 hover:text-white hover:border-[#0055ff]'
+                                    : 'border-zinc-300 text-zinc-700 hover:text-zinc-900 hover:border-zinc-900'
+                                }`}
+                                title="Copy shareable order tracking link"
+                              >
+                                {copiedTrackingOrderId === order.id ? <Check className="w-3 h-3" /> : <Link2 className="w-3 h-3" />}
+                                <span>{copiedTrackingOrderId === order.id ? 'Link Copied' : 'Copy Tracking Link'}</span>
+                              </button>
+                            </div>
+
+                            <button
+                              type="button"
+                              disabled={!canReorderAny}
+                              onClick={() => handleOneClickReorder(order)}
+                              data-testid={`reorder-button-${order.id}`}
+                              className={`inline-flex items-center gap-2 px-4 py-2 text-[10px] font-black uppercase tracking-widest transition-colors whitespace-nowrap ${
+                                isRecentlyAdded
+                                  ? 'bg-emerald-500 text-black'
+                                  : canReorderAny
+                                  ? 'bg-[#0055ff] hover:bg-blue-600 text-white cursor-pointer'
+                                  : 'bg-zinc-800/80 text-zinc-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {isRecentlyAdded ? (
+                                <>
+                                  <Check className="w-3.5 h-3.5" />
+                                  <span>Added to Cart</span>
+                                </>
+                              ) : (
+                                <>
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>
+                                    {!hasLineItems
+                                      ? 'Unavailable'
+                                      : summary.availableItems === 0
+                                      ? 'Out of Stock'
+                                      : summary.totalUnits > 1
+                                      ? `Re-Order (${summary.totalUnits} Items)`
+                                      : 'Re-Order'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Historical Spending Trends & Analytics Dashboard Section */}
+            <div 
+              id="customer-spending-trends-dashboard"
+              data-testid="customer-spending-trends-dashboard"
+              className={`p-6 border ${isDarkMode ? 'bg-zinc-900/30 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} space-y-6 relative overflow-hidden`}
+            >
+              {/* Header Title, Tier Badge and Timeframe Selectors */}
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-zinc-800/80 pb-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <Activity className="w-4 h-4 text-[#0055ff]" />
+                    <h2 className="text-xs font-black uppercase tracking-widest text-white">
+                      Historical Spending Trends Over Time
+                    </h2>
+                    <span className={`px-2 py-0.5 text-[8.5px] font-mono font-bold uppercase tracking-wider ${tierInfo.badge}`}>
+                      {tierInfo.name}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-zinc-400 font-mono">
+                    Visual historical audit of your cumulative lifestyle orders and purchasing momentum.
+                  </p>
+                </div>
+
+                {/* Timeframe Buttons */}
+                <div className="flex items-center gap-1 p-1 bg-black/60 border border-zinc-800 self-start md:self-auto">
+                  {(['3M', '6M', '1Y', 'ALL'] as const).map(tf => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setSpendingTimeframe(tf)}
+                      className={`px-3 py-1 text-[9px] font-mono font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                        spendingTimeframe === tf
+                          ? 'bg-[#0055ff] text-white shadow-[0_0_10px_rgba(0,85,255,0.4)]'
+                          : 'text-zinc-400 hover:text-white hover:bg-zinc-800'
+                      }`}
+                      data-testid={`timeframe-${tf}`}
+                    >
+                      {tf === 'ALL' ? 'All-Time' : tf}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Key Spending Metrics Cards */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className={`p-4 border ${isDarkMode ? 'bg-black/50 border-zinc-800' : 'bg-white border-zinc-200'} space-y-1`}>
+                  <div className="flex items-center justify-between text-zinc-500">
+                    <span className="text-[8.5px] font-black uppercase tracking-wider">Total Spent</span>
+                    <DollarSign className="w-3.5 h-3.5 text-[#0055ff]" />
+                  </div>
+                  <div className="text-lg font-black text-white tracking-tight">৳{totalSpent.toLocaleString()}</div>
+                  <div className="text-[8px] text-zinc-500 font-mono">Lifetime expenditure</div>
+                </div>
+
+                <div className={`p-4 border ${isDarkMode ? 'bg-black/50 border-zinc-800' : 'bg-white border-zinc-200'} space-y-1`}>
+                  <div className="flex items-center justify-between text-zinc-500">
+                    <span className="text-[8.5px] font-black uppercase tracking-wider">Peak Month</span>
+                    <Award className="w-3.5 h-3.5 text-amber-400" />
+                  </div>
+                  <div className="text-lg font-black text-amber-400 tracking-tight">
+                    ৳{highestSpendingMonth.amount.toLocaleString()}
+                  </div>
+                  <div className="text-[8px] text-zinc-400 font-mono truncate">{highestSpendingMonth.month || 'None recorded'}</div>
+                </div>
+
+                <div className={`p-4 border ${isDarkMode ? 'bg-black/50 border-zinc-800' : 'bg-white border-zinc-200'} space-y-1`}>
+                  <div className="flex items-center justify-between text-zinc-500">
+                    <span className="text-[8.5px] font-black uppercase tracking-wider">Avg Order Value</span>
+                    <TrendingUp className="w-3.5 h-3.5 text-purple-400" />
+                  </div>
+                  <div className="text-lg font-black text-purple-400 tracking-tight">৳{averageOrderValue.toLocaleString()}</div>
+                  <div className="text-[8px] text-zinc-500 font-mono">{activeOrderCount} total orders</div>
+                </div>
+
+                <div className={`p-4 border ${isDarkMode ? 'bg-black/50 border-zinc-800' : 'bg-white border-zinc-200'} space-y-1`}>
+                  <div className="flex items-center justify-between text-zinc-500">
+                    <span className="text-[8.5px] font-black uppercase tracking-wider">Growth Velocity</span>
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                  </div>
+                  <div className={`text-lg font-black tracking-tight ${
+                    latestMonthGrowth === null ? 'text-zinc-400' :
+                    latestMonthGrowth >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                  }`}>
+                    {latestMonthGrowth === null ? '0%' : (latestMonthGrowth > 0 ? `+${latestMonthGrowth}%` : `${latestMonthGrowth}%`)}
+                  </div>
+                  <div className="text-[8px] text-zinc-500 font-mono">Vs. previous period</div>
+                </div>
+              </div>
+
+              {/* Main Spending Trends Visualization Component */}
+              <div className={`p-5 border ${isDarkMode ? 'bg-black/40 border-zinc-800' : 'bg-white border-zinc-200'} space-y-4`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-zinc-800/60">
+                  <div>
+                    <h3 className="text-[10px] font-black uppercase tracking-widest text-zinc-300 flex items-center gap-2">
+                      <BarChart2 className="w-3.5 h-3.5 text-[#0055ff]" />
+                      <span>Historical Expenditure Trajectory ({spendingTimeframe})</span>
+                    </h3>
+                    <span className="text-[8px] font-mono text-zinc-500">
+                      Hover points for periodic spending, cumulative progression, and orders count.
+                    </span>
+                  </div>
+
+                  {/* Chart Style Switcher */}
+                  <div className="flex items-center gap-1 p-0.5 bg-zinc-950 border border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setSpendingChartType('cumulative')}
+                      className={`px-2.5 py-1 text-[8.5px] font-mono font-bold uppercase transition-all cursor-pointer ${
+                        spendingChartType === 'cumulative'
+                          ? 'bg-[#0055ff] text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                      data-testid="chart-type-cumulative"
+                    >
+                      Cumulative Area
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpendingChartType('monthly')}
+                      className={`px-2.5 py-1 text-[8.5px] font-mono font-bold uppercase transition-all cursor-pointer ${
+                        spendingChartType === 'monthly'
+                          ? 'bg-[#0055ff] text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                      data-testid="chart-type-monthly"
+                    >
+                      Monthly Bars
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpendingChartType('dual')}
+                      className={`px-2.5 py-1 text-[8.5px] font-mono font-bold uppercase transition-all cursor-pointer ${
+                        spendingChartType === 'dual'
+                          ? 'bg-[#0055ff] text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                      data-testid="chart-type-dual"
+                    >
+                      Dual Velocity
+                    </button>
                   </div>
                 </div>
 
-                {/* Order Frequency Bar Chart */}
-                <div className={`p-4 border ${isDarkMode ? 'bg-black/30 border-zinc-800' : 'bg-white border-zinc-200'}`}>
-                  <h3 className="text-[10px] font-black uppercase text-zinc-400 tracking-widest mb-4">Order Frequency</h3>
-                  <div className="h-44 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart data={chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                {/* Recharts Visualization Container */}
+                <div className="h-72 w-full pt-2">
+                  <ResponsiveContainer width="100%" height="100%" minHeight={280} debounce={1}>
+                    {spendingChartType === 'cumulative' ? (
+                      <AreaChart data={chartData} margin={{ top: 15, right: 15, left: -10, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="spendGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#0055ff" stopOpacity={0.45} />
+                            <stop offset="95%" stopColor="#0055ff" stopOpacity={0.0} />
+                          </linearGradient>
+                        </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#1f1f23' : '#e4e4e7'} vertical={false} />
                         <XAxis 
                           dataKey="month" 
                           stroke={isDarkMode ? '#71717a' : '#71717a'} 
                           fontSize={9} 
                           tickLine={false} 
-                          axisLine={false} 
+                          axisLine={{ stroke: isDarkMode ? '#27272a' : '#e4e4e7' }} 
                         />
                         <YAxis 
                           stroke={isDarkMode ? '#71717a' : '#71717a'} 
                           fontSize={9} 
                           tickLine={false} 
-                          axisLine={false}
-                          allowDecimals={false}
+                          axisLine={false} 
+                          tickFormatter={(val) => `৳${val >= 1000 ? Math.round(val / 1000) + 'k' : val}`}
                         />
-                        <Tooltip 
-                          contentStyle={{ 
-                            backgroundColor: isDarkMode ? '#09090b' : '#ffffff', 
-                            borderColor: isDarkMode ? '#27272a' : '#e4e4e7',
-                            color: isDarkMode ? '#ffffff' : '#000000',
-                            fontSize: '11px',
-                            fontFamily: 'monospace'
-                          }}
-                          formatter={(value: any) => [value, 'Orders']}
-                          labelStyle={{ fontWeight: 'bold' }}
+                        <Tooltip content={<CustomSpendingTooltip isDarkMode={isDarkMode} />} />
+                        {averageMonthlySpending > 0 && (
+                          <ReferenceLine 
+                            y={averageMonthlySpending} 
+                            stroke="#10b981" 
+                            strokeDasharray="3 3" 
+                            label={{ 
+                              value: `Avg ৳${averageMonthlySpending.toLocaleString()}`, 
+                              fill: '#10b981', 
+                              fontSize: 8.5, 
+                              position: 'insideTopRight' 
+                            }} 
+                          />
+                        )}
+                        <Area 
+                          type="monotone" 
+                          dataKey="cumulative" 
+                          name="Cumulative Spending" 
+                          stroke="#0055ff" 
+                          strokeWidth={2.5} 
+                          fillOpacity={1} 
+                          fill="url(#spendGrad)" 
+                          activeDot={{ r: 6, fill: '#0055ff', stroke: '#ffffff', strokeWidth: 2 }} 
                         />
-                        <Bar dataKey="count" fill="#10b981" radius={[1, 1, 0, 0]} maxBarSize={20} />
+                      </AreaChart>
+                    ) : spendingChartType === 'monthly' ? (
+                      <BarChart data={chartData} margin={{ top: 15, right: 15, left: -10, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#1f1f23' : '#e4e4e7'} vertical={false} />
+                        <XAxis 
+                          dataKey="month" 
+                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                          fontSize={9} 
+                          tickLine={false} 
+                          axisLine={{ stroke: isDarkMode ? '#27272a' : '#e4e4e7' }} 
+                        />
+                        <YAxis 
+                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                          fontSize={9} 
+                          tickLine={false} 
+                          axisLine={false} 
+                          tickFormatter={(val) => `৳${val >= 1000 ? Math.round(val / 1000) + 'k' : val}`}
+                        />
+                        <Tooltip content={<CustomSpendingTooltip isDarkMode={isDarkMode} />} />
+                        <Bar dataKey="spending" name="Monthly Spending" fill="#0055ff" radius={[2, 2, 0, 0]} maxBarSize={32} />
                       </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                    ) : (
+                      <ComposedChart data={chartData} margin={{ top: 15, right: 15, left: -10, bottom: 0 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#1f1f23' : '#e4e4e7'} vertical={false} />
+                        <XAxis 
+                          dataKey="month" 
+                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                          fontSize={9} 
+                          tickLine={false} 
+                          axisLine={{ stroke: isDarkMode ? '#27272a' : '#e4e4e7' }} 
+                        />
+                        <YAxis 
+                          yAxisId="left" 
+                          stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                          fontSize={9} 
+                          tickLine={false} 
+                          axisLine={false} 
+                          tickFormatter={(val) => `৳${val >= 1000 ? Math.round(val / 1000) + 'k' : val}`} 
+                        />
+                        <YAxis 
+                          yAxisId="right" 
+                          orientation="right" 
+                          stroke="#10b981" 
+                          fontSize={9} 
+                          tickLine={false} 
+                          axisLine={false} 
+                          tickFormatter={(val) => `৳${val >= 1000 ? Math.round(val / 1000) + 'k' : val}`} 
+                        />
+                        <Tooltip content={<CustomSpendingTooltip isDarkMode={isDarkMode} />} />
+                        <Legend wrapperStyle={{ fontSize: '9px', paddingTop: '8px' }} />
+                        <Bar yAxisId="left" dataKey="spending" name="Periodic Spending" fill="#0055ff" radius={[2, 2, 0, 0]} maxBarSize={28} />
+                        <Line yAxisId="right" type="monotone" dataKey="cumulative" name="Cumulative Growth" stroke="#10b981" strokeWidth={2.5} dot={{ r: 4 }} activeDot={{ r: 6 }} />
+                      </ComposedChart>
+                    )}
+                  </ResponsiveContainer>
+                </div>
+              </div>
+
+              {/* Order Frequency Secondary Analytical Companion Card */}
+              <div className={`p-4 border ${isDarkMode ? 'bg-black/30 border-zinc-800' : 'bg-white border-zinc-200'}`}>
+                <div className="flex items-center justify-between mb-3">
+                  <h4 className="text-[10px] font-black uppercase text-zinc-400 tracking-widest flex items-center gap-1.5">
+                    <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Monthly Order Frequency Distribution</span>
+                  </h4>
+                  <span className="text-[8.5px] font-mono text-zinc-500">Orders placed per period</span>
+                </div>
+                <div className="h-44 w-full">
+                  <ResponsiveContainer width="100%" height="100%" minHeight={160} debounce={1}>
+                    <BarChart data={chartData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? '#1f1f23' : '#e4e4e7'} vertical={false} />
+                      <XAxis 
+                        dataKey="month" 
+                        stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                        fontSize={9} 
+                        tickLine={false} 
+                        axisLine={false} 
+                      />
+                      <YAxis 
+                        stroke={isDarkMode ? '#71717a' : '#71717a'} 
+                        fontSize={9} 
+                        tickLine={false} 
+                        axisLine={false}
+                        allowDecimals={false}
+                      />
+                      <Tooltip 
+                        contentStyle={{ 
+                          backgroundColor: isDarkMode ? '#09090b' : '#ffffff', 
+                          borderColor: isDarkMode ? '#27272a' : '#e4e4e7',
+                          color: isDarkMode ? '#ffffff' : '#000000',
+                          fontSize: '11px',
+                          fontFamily: 'monospace'
+                        }}
+                        formatter={(value: any) => [`${value} Orders`, 'Order Count']}
+                        labelStyle={{ fontWeight: 'bold' }}
+                      />
+                      <Bar dataKey="count" fill="#10b981" radius={[1, 1, 0, 0]} maxBarSize={20} />
+                    </BarChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
             </div>
 
-            <h2 className="text-sm font-black uppercase tracking-widest border-b border-zinc-800 pb-4">
+            {/* Year-over-Year Purchase Trends Section */}
+            <PurchaseTrendsSection orders={customerOrders} isDarkMode={isDarkMode} />
+
+            {/* Price Drop Alerts Subscriptions Section */}
+            <div
+              id="customer-price-alerts-section"
+              className={`p-6 border ${isDarkMode ? 'bg-zinc-900/30 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} space-y-4`}
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <BellRing className="w-4 h-4 text-[#0055ff]" />
+                  <h2 className="text-sm font-black uppercase tracking-widest">
+                    Price_Drop_Alerts
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {priceAlerts.filter(a => a.status === 'ACTIVE').length} active
+                </span>
+              </div>
+
+              {priceAlerts.length === 0 ? (
+                <div className="text-center py-8 border border-dashed border-zinc-800">
+                  <Bell className="w-5 h-5 text-zinc-600 mx-auto mb-2" />
+                  <p className="text-xs text-zinc-400">
+                    No price drop alerts configured yet. Click "Notify Me" next to any product price to watch for drops.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {priceAlerts.map((alert) => {
+                    const liveProduct = products.find(p => p.id === alert.productId);
+                    const livePrice = liveProduct ? liveProduct.price : alert.currentPrice;
+                    const isTriggered = alert.status === 'TRIGGERED';
+                    return (
+                      <div
+                        key={alert.id}
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 border ${
+                          isDarkMode ? 'bg-black/30 border-zinc-800' : 'bg-white border-zinc-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {(liveProduct?.images?.[0] || alert.productImage) && (
+                            <img
+                              loading="lazy"
+                              src={liveProduct?.images?.[0] || alert.productImage}
+                              alt={alert.productName}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-12 object-cover border border-zinc-800 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold uppercase truncate text-white">
+                              {liveProduct?.name || alert.productName}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 mt-1 tabular-nums">
+                              <span>Current: <strong className="text-white">৳{livePrice.toLocaleString()}</strong></span>
+                              <span>Target: <strong className="text-[#4da6ff]">≤ ৳{alert.targetPrice.toLocaleString()}</strong></span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <span
+                            className={`text-[10px] font-black uppercase px-2.5 py-1 whitespace-nowrap ${
+                              isTriggered
+                                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                : 'bg-[#0055ff]/15 text-[#4da6ff] border border-[#0055ff]/30'
+                            }`}
+                          >
+                            {isTriggered ? 'Email Sent' : 'Watching'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={removingAlertId === alert.id}
+                            onClick={() => handleRemovePriceAlert(alert.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-rose-500/30 text-rose-400 hover:bg-rose-500 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap disabled:opacity-50"
+                            title="Remove price drop alert"
+                          >
+                            <Trash2 size={12} />
+                            <span>{removingAlertId === alert.id ? 'Removing...' : 'Remove'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Size Restock Alerts Subscriptions Section */}
+            <div
+              id="customer-restock-alerts-section"
+              className={`p-6 border ${isDarkMode ? 'bg-zinc-900/30 border-zinc-800' : 'bg-zinc-50 border-zinc-200'} space-y-4`}
+            >
+              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3">
+                <div className="flex items-center gap-2">
+                  <PackageCheck className="w-4 h-4 text-[#0055ff]" />
+                  <h2 className="text-sm font-black uppercase tracking-widest">
+                    Size_Restock_Alerts
+                  </h2>
+                </div>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {restockAlerts.filter(a => a.status === 'ACTIVE').length} active
+                </span>
+              </div>
+
+              {restockAlerts.length === 0 ? (
+                <div className="text-center py-8 border border-dashed border-zinc-800">
+                  <Bell className="w-5 h-5 text-zinc-600 mx-auto mb-2" />
+                  <p className="text-xs text-zinc-400">
+                    No size restock alerts configured yet. Click "Notify Me When Back in Stock" on any sold-out size.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {restockAlerts.map((alert) => {
+                    const liveProduct = products.find(p => p.id === alert.productId);
+                    const isNotified = alert.status === 'NOTIFIED';
+                    const liveSizeStock = liveProduct
+                      ? restockAlertService.getSizeStock(liveProduct, alert.size, alert.color)
+                      : 0;
+                    return (
+                      <div
+                        key={alert.id}
+                        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 border ${
+                          isDarkMode ? 'bg-black/30 border-zinc-800' : 'bg-white border-zinc-200'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {(liveProduct?.images?.[0] || alert.productImage) && (
+                            <img
+                              loading="lazy"
+                              src={liveProduct?.images?.[0] || alert.productImage}
+                              alt={alert.productName}
+                              referrerPolicy="no-referrer"
+                              className="w-12 h-12 object-cover border border-zinc-800 shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold uppercase truncate text-white">
+                              {liveProduct?.name || alert.productName}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-zinc-400 mt-1 tabular-nums">
+                              <span>
+                                Size: <strong className="text-[#4da6ff]">{alert.size}</strong>
+                              </span>
+                              {alert.color && (
+                                <span>
+                                  Color: <strong className="text-white">{alert.color}</strong>
+                                </span>
+                              )}
+                              <span>
+                                Availability:{' '}
+                                <strong className={liveSizeStock > 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                                  {liveSizeStock > 0 ? `${liveSizeStock} in stock` : 'Sold out'}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <span
+                            className={`text-[10px] font-black uppercase px-2.5 py-1 whitespace-nowrap ${
+                              isNotified
+                                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                                : 'bg-[#0055ff]/15 text-[#4da6ff] border border-[#0055ff]/30'
+                            }`}
+                          >
+                            {isNotified ? 'Restocked · Email Sent' : 'Watching'}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={removingRestockAlertId === alert.id}
+                            onClick={() => handleRemoveRestockAlert(alert.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-rose-500/30 text-rose-400 hover:bg-rose-500 hover:text-white text-[10px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap disabled:opacity-50"
+                            title="Remove size restock alert"
+                          >
+                            <Trash2 size={12} />
+                            <span>{removingRestockAlertId === alert.id ? 'Removing...' : 'Remove'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <h2
+              id="customer-order-history-section"
+              className="text-sm font-black uppercase tracking-widest border-b border-zinc-800 pb-4"
+            >
               Order_History
             </h2>
             
@@ -1047,7 +2053,7 @@ const CustomerProfile: React.FC<Props> = ({
             ) : (
               <div className="space-y-6">
                 {customerOrders.map(order => (
-                  <div key={order.id} id="customer-order-card" className={`border ${isDarkMode ? 'bg-zinc-900/10 border-zinc-800' : 'bg-white border-zinc-200'}`}>
+                  <div key={order.id} id={`order-history-card-${order.id}`} className={`border ${isDarkMode ? 'bg-zinc-900/10 border-zinc-800' : 'bg-white border-zinc-200'}`}>
                     <div 
                       onClick={() => toggleOrderExpand(order.id)}
                       className={`p-4 border-b flex flex-wrap items-center justify-between gap-4 cursor-pointer transition-colors ${isDarkMode ? 'border-zinc-800 bg-zinc-900/30 hover:bg-zinc-900/50' : 'border-zinc-200 bg-zinc-50 hover:bg-zinc-100'}`}
@@ -1075,10 +2081,49 @@ const CustomerProfile: React.FC<Props> = ({
                           {order.status}
                         </div>
                       </div>
-                      <div className="ml-auto flex items-center justify-center w-8 h-8 rounded-full bg-zinc-800/50 text-zinc-400">
-                        <svg className={`w-4 h-4 transform transition-transform ${expandedOrderId === order.id ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
+                      <div className="ml-auto flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleCopyTrackingLink(order);
+                          }}
+                          data-testid={`history-header-copy-tracking-link-${order.id}`}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-black uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer ${
+                            copiedTrackingOrderId === order.id
+                              ? 'border-emerald-500 bg-emerald-500 text-black'
+                              : isDarkMode
+                              ? 'border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-[#0055ff] hover:text-white'
+                              : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-900 hover:bg-zinc-900 hover:text-white'
+                          }`}
+                          title="Copy shareable order tracking link"
+                        >
+                          {copiedTrackingOrderId === order.id ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                          <span>{copiedTrackingOrderId === order.id ? 'Link Copied' : 'Copy Tracking Link'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={printingInvoiceOrderId === order.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handlePrintInvoice(order);
+                          }}
+                          data-testid={`history-header-print-invoice-${order.id}`}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 border text-[10px] font-black uppercase tracking-wider transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                            isDarkMode
+                              ? 'border-zinc-700 bg-zinc-950 text-zinc-200 hover:border-[#0055ff] hover:text-white'
+                              : 'border-zinc-300 bg-white text-zinc-800 hover:border-zinc-900 hover:bg-zinc-900 hover:text-white'
+                          }`}
+                          title="Generate simplified, printer-friendly PDF invoice"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>{printingInvoiceOrderId === order.id ? 'Generating...' : 'Print Invoice'}</span>
+                        </button>
+                        <div className="flex items-center justify-center w-8 h-8 rounded-full bg-zinc-800/50 text-zinc-400">
+                          <svg className={`w-4 h-4 transform transition-transform ${expandedOrderId === order.id ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                          </svg>
+                        </div>
                       </div>
                     </div>
                     
@@ -1089,19 +2134,76 @@ const CustomerProfile: React.FC<Props> = ({
                         <div className="py-2">
                           {order.orderItems.map((item, idx) => {
                             const product = products.find(p => p.id === item.productId);
+                            const normStatus = (order.status || 'PENDING').toUpperCase();
+                            const isDelivered = normStatus === 'DELIVERED';
+                            const isShipped = normStatus === 'SHIPPED';
+                            const isCancelled = normStatus === 'CANCELLED';
+                            const progressPercent = isDelivered ? 100 : isShipped ? 66 : isCancelled ? 0 : 33;
+                            const progressColor = isDelivered
+                              ? 'bg-emerald-500'
+                              : isShipped
+                              ? 'bg-[#0055ff]'
+                              : isCancelled
+                              ? 'bg-rose-500'
+                              : 'bg-amber-500';
+                            const steps = [
+                              { key: 'PENDING', label: 'Pending' },
+                              { key: 'SHIPPED', label: 'Shipped' },
+                              { key: 'DELIVERED', label: 'Delivered' }
+                            ];
+                            const currentStepIdx = isDelivered ? 2 : isShipped ? 1 : isCancelled ? -1 : 0;
+
                             return (
-                              <div key={idx} className="flex flex-col gap-2 mb-4 last:mb-0">
+                              <div key={idx} className="flex flex-col gap-2 mb-4 p-3 border border-zinc-800/60 bg-black/20 last:mb-0">
                                 <div className="flex justify-between items-center text-xs">
                                   <div className="flex items-center gap-2">
                                     <span className="font-bold">{item.quantity}x</span>
                                     <span className="font-black uppercase tracking-tight">{item.name} {item.variant && <span className="text-[10px] opacity-60 font-medium">({item.variant.size} / {item.variant.color})</span>}</span>
                                   </div>
-                                  <div className="font-bold opacity-70">
+                                  <div className="font-bold opacity-70 font-mono">
                                     ৳{(item.price * item.quantity).toLocaleString()}
                                   </div>
                                 </div>
+
+                                {/* Item Status Journey Progress Bar */}
+                                <div className="mt-1 space-y-1 w-full">
+                                  <div className="flex items-center justify-between text-[8.5px] font-bold uppercase tracking-wider text-zinc-400">
+                                    <span className="flex items-center gap-1">
+                                      <span>Item Status:</span>
+                                      <span className={isDelivered ? 'text-emerald-400' : isShipped ? 'text-[#0055ff]' : isCancelled ? 'text-rose-400' : 'text-amber-400'}>
+                                        {normStatus}
+                                      </span>
+                                    </span>
+                                    <span className="font-mono">{progressPercent}%</span>
+                                  </div>
+
+                                  <div className="relative w-full h-1.5 bg-zinc-800/80 rounded-full overflow-hidden">
+                                    <div
+                                      className={`absolute top-0 left-0 h-full transition-all duration-500 rounded-full ${progressColor}`}
+                                      style={{ width: `${progressPercent}%` }}
+                                    />
+                                  </div>
+
+                                  <div className="flex justify-between items-center text-[8px] font-medium text-zinc-500 pt-0.5">
+                                    {steps.map((step, sIdx) => {
+                                      const reached = currentStepIdx >= sIdx;
+                                      return (
+                                        <span
+                                          key={step.key}
+                                          className={`flex items-center gap-1 uppercase tracking-tighter ${
+                                            reached ? (isDarkMode ? 'text-zinc-200 font-bold' : 'text-zinc-950 font-bold') : 'opacity-40'
+                                          }`}
+                                        >
+                                          <span className={`w-1.5 h-1.5 rounded-full ${reached ? progressColor : 'bg-zinc-700'}`} />
+                                          {step.label}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
                                 {product?.description && (
-                                  <p className="text-[10px] text-zinc-500 italic leading-relaxed border-l border-zinc-800 pl-3 ml-1">
+                                  <p className="text-[10px] text-zinc-500 italic leading-relaxed border-l border-zinc-800 pl-3 ml-1 mt-1">
                                     {product.description.length > 120 ? product.description.substring(0, 120) + '...' : product.description}
                                   </p>
                                 )}
@@ -1245,7 +2347,7 @@ const CustomerProfile: React.FC<Props> = ({
                           <div className="flex items-center gap-4">
                             <div className="p-2 bg-white rounded-lg shadow-sm border border-zinc-200/50 flex-shrink-0">
                               <QRCodeSVG 
-                                value={`${window.location.origin}/?view=TRACK_ORDER&orderId=${order.id}`}
+                                value={buildOrderTrackingUrl(order.id)}
                                 size={80}
                                 level="M"
                                 includeMargin={false}
@@ -1257,7 +2359,41 @@ const CustomerProfile: React.FC<Props> = ({
                             </div>
                           </div>
 
-                          <div className="flex justify-end gap-3 w-full sm:w-auto">
+                          <div className="flex flex-wrap justify-end gap-3 w-full sm:w-auto">
+                            {onReorderOrder && (order.orderItems?.length || 0) > 0 && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOneClickReorder(order);
+                                }}
+                                className={`text-[10px] flex items-center gap-2 font-black uppercase tracking-widest px-4 py-2 transition-colors whitespace-nowrap ${
+                                  reorderedOrderId === order.id
+                                    ? 'bg-emerald-500 text-black border border-emerald-500'
+                                    : 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500 hover:text-black'
+                                }`}
+                              >
+                                {reorderedOrderId === order.id ? <Check className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                                <span>{reorderedOrderId === order.id ? 'Added to Cart' : 'Re-Order'}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleCopyTrackingLink(order);
+                              }}
+                              data-testid={`history-copy-tracking-link-${order.id}`}
+                              className={`text-[10px] flex items-center gap-2 font-black uppercase tracking-widest px-4 py-2 border transition-colors cursor-pointer ${
+                                copiedTrackingOrderId === order.id
+                                  ? 'border-emerald-500 bg-emerald-500 text-black'
+                                  : 'border-zinc-700 text-zinc-300 hover:border-[#0055ff] hover:text-white'
+                              }`}
+                              title="Copy shareable order tracking link"
+                            >
+                              {copiedTrackingOrderId === order.id ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                              <span>{copiedTrackingOrderId === order.id ? 'Link Copied' : 'Copy Tracking Link'}</span>
+                            </button>
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1280,6 +2416,24 @@ const CustomerProfile: React.FC<Props> = ({
                               className="text-[10px] flex items-center gap-2 font-black uppercase tracking-widest px-4 py-2 bg-[#0055ff] border border-[#0055ff] text-white hover:bg-blue-600 transition-colors"
                             >
                               👁️ Smart Preview
+                            </button>
+                            <button
+                              type="button"
+                              disabled={printingInvoiceOrderId === order.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handlePrintInvoice(order);
+                              }}
+                              data-testid={`history-print-invoice-${order.id}`}
+                              className={`text-[10px] flex items-center gap-2 font-black uppercase tracking-widest px-4 py-2 border transition-colors cursor-pointer disabled:opacity-50 ${
+                                isDarkMode
+                                  ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500 hover:text-black'
+                                  : 'border-zinc-900 text-zinc-900 bg-white hover:bg-zinc-900 hover:text-white'
+                              }`}
+                              title="Generate simplified, printer-friendly PDF invoice"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>{printingInvoiceOrderId === order.id ? 'Generating...' : 'Print Invoice'}</span>
                             </button>
                             <button
                               onClick={(e) => {

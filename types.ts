@@ -33,6 +33,11 @@ export interface Product {
   seoDescription?: string;
   seoKeywords?: string;
   ogImage?: string;
+  ogTitle?: string;
+  ogDescription?: string;
+  ogType?: string;
+  canonicalUrl?: string;
+  seoRobots?: string;
   tags?: string[];
   sales?: number;
   sizeChartImage?: string;
@@ -115,6 +120,114 @@ export interface OrderItem {
   };
 }
 
+export interface OrderStatusHistoryEntry {
+  id: string;
+  status: string;
+  timestamp: string;
+  updatedBy: string;
+  notes?: string;
+  previousStatus?: string;
+  auditState?: 'UNVERIFIED' | 'VERIFIED' | 'FLAGGED';
+}
+
+export interface CarrierCheckpoint {
+  id: string;
+  timestamp: string;
+  status: string; // 'PICKED_UP' | 'IN_TRANSIT' | 'OUT_FOR_DELIVERY' | 'DELIVERED' | 'EXCEPTION' | 'LABEL_CREATED'
+  statusLabel: string;
+  location: string;
+  city: string;
+  hub: string;
+  description: string;
+  carrierCode: string;
+  latitude?: number;
+  longitude?: number;
+  signature?: string;
+}
+
+export interface CarrierLiveTrackingData {
+  trackingNumber: string;
+  carrierName: string;
+  carrierCode: string;
+  orderStatus: 'PENDING' | 'SHIPPED' | 'CANCELLED' | 'DELIVERED';
+  carrierStatus: string;
+  currentLocation: string;
+  origin: string;
+  destination: string;
+  estimatedDelivery: string;
+  lastUpdated: string;
+  checkpoints: CarrierCheckpoint[];
+  vehicleId?: string;
+  courierName?: string;
+  courierPhone?: string;
+  isRealTime: boolean;
+  transitProgress: number; // 0 - 100
+  apiLatencyMs?: number;
+  statusCode?: string;
+}
+
+export interface GpsPoint {
+  latitude: number;
+  longitude: number;
+  timestamp: string;
+  speedKmh?: number;
+  streetCorridor?: string;
+}
+
+export interface GpsRouteWaypoint {
+  id: string;
+  name: string;
+  hub: string;
+  latitude: number;
+  longitude: number;
+  reached: boolean;
+  etaOffsetMinutes: number;
+}
+
+export interface LiveGpsTelemetry {
+  orderId: string;
+  trackingNumber: string;
+  carrierName: string;
+  carrierCode: string;
+  vehicleId: string;
+  courierName: string;
+  courierPhone: string;
+  shipmentPhase:
+    | 'PREPARING_DISPATCH'
+    | 'PICKED_UP'
+    | 'IN_TRANSIT'
+    | 'OUT_FOR_DELIVERY'
+    | 'DELIVERED'
+    | 'CANCELLED';
+  isActiveShipment: boolean;
+  latitude: number;
+  longitude: number;
+  speedKmh: number;
+  headingDegrees: number;
+  headingCardinal: string;
+  accuracyMeters: number;
+  altitudeMeters: number;
+  streetCorridor: string;
+  district: string;
+  nearestHub: string;
+  origin: string;
+  destination: string;
+  progressPercent: number;
+  totalDistanceKm: number;
+  distanceCoveredKm: number;
+  distanceRemainingKm: number;
+  etaMinutes: number;
+  etaFormatted: string;
+  signalStrength: 'EXCELLENT' | 'GOOD' | 'FAIR';
+  lastPingIso: string;
+  lastPingDisplay: string;
+  nextUpdateInSeconds: number;
+  routeWaypoints: GpsRouteWaypoint[];
+  recentBreadcrumbs: GpsPoint[];
+  apiLatencyMs: number;
+  source: 'MOCK_GPS_API' | 'CLIENT_FALLBACK';
+}
+
 export interface Order {
   id: string;
   customerName: string;
@@ -132,6 +245,11 @@ export interface Order {
   trackingNumber?: string;
   trackingUrl?: string;
   trackingProvider?: string;
+  carrierData?: CarrierLiveTrackingData;
+  lastCarrierSync?: string;
+  carrierLiveStatus?: string;
+  carrierCurrentLocation?: string;
+  carrierEta?: string;
   isPaid?: boolean;
   paymentStatus?: 'PENDING_ADVANCE' | 'ADVANCE_VERIFIED' | 'FULLY_PAID' | 'UNPAID';
   paymentMethod?: 'bKash' | 'Nagad' | 'Rocket' | 'COD' | 'Credit Card' | 'Debit Card' | 'CASH';
@@ -140,10 +258,16 @@ export interface Order {
   transactionScreenshot?: string;
   advancePaid?: number;
   dueAmount?: number;
+  amountReceived?: number;
+  changeAmount?: number;
   notes?: string;
   deliveryInstructions?: string;
+  internalNotes?: string;
+  internalNotesUpdatedAt?: string;
+  internalNotesUpdatedBy?: string;
   isEmailVerified?: boolean;
   isPhoneVerified?: boolean;
+  statusHistory?: OrderStatusHistoryEntry[];
 }
 
 export interface CategorySEO {
@@ -240,6 +364,7 @@ export interface SocialSettings {
   }[];
   agentApiKey?: string;
   sizeChartImage?: string;
+  lookbookVideoUrl?: string;
 }
 
 export interface SecretValues {
@@ -300,5 +425,40 @@ export interface NewsletterSubscription {
   email: string;
   subscribedAt: string;
   status: 'active' | 'unsubscribed';
+  source?: 'homepage_popup' | 'footer';
+  welcomeCode?: string;
+  updatedAt?: string;
+}
+
+export interface PriceAlert {
+  id: string;
+  userEmail: string;
+  userId?: string;
+  productId: string;
+  productName: string;
+  productImage?: string;
+  currentPrice: number;
+  targetPrice: number;
+  status: 'ACTIVE' | 'TRIGGERED' | 'CANCELLED';
+  createdAt: string;
+  updatedAt?: string;
+  triggeredAt?: string;
+  notifiedPrice?: number;
+}
+
+export interface RestockAlert {
+  id: string;
+  userEmail: string;
+  userId?: string;
+  productId: string;
+  productName: string;
+  productImage?: string;
+  size: string;
+  color?: string;
+  status: 'ACTIVE' | 'NOTIFIED' | 'CANCELLED';
+  createdAt: string;
+  updatedAt?: string;
+  notifiedAt?: string;
+  restockedQty?: number;
 }
 

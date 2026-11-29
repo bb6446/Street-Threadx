@@ -26,10 +26,11 @@ try {
       storageBucket: bucketName,
     });
     isInitialized = true;
-    console.log("Firebase Admin initialized");
+    console.log("Firebase Admin initialized successfully");
   } else {
     app = getApp();
     isInitialized = true;
+    console.log("Firebase Admin already initialized");
   }
 } catch (error) {
   console.error('Error initializing Firebase Admin:', error);

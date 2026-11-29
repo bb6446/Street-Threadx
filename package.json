@@ -4,9 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
-    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=server.cjs",
-    "start": "node server.cjs",
+    "dev": "npx tsx server.ts",
+    "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
+    "start": "node dist/server.cjs",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
@@ -29,6 +29,7 @@
     "firebase-admin": "^13.9.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.575.0",
     "motion": "^12.38.0",
     "multer": "^2.1.1",
@@ -40,6 +41,7 @@
     "react-ga4": "^3.0.1",
     "react-markdown": "^10.1.0",
     "recharts": "^3.7.0",
+    "sonner": "^2.0.7",
     "stripe": "^22.1.1",
     "tailwindcss": "^4.0.0-beta.8",
     "tsx": "^4.21.0",

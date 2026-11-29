@@ -9,9 +9,7 @@ export default defineConfig(({ mode }) => {
       server: {
         port: 3000,
         host: '0.0.0.0',
-        hmr: {
-          overlay: false
-        },
+        hmr: false,
       },
       plugins: [
         react(),
@@ -23,6 +21,18 @@ export default defineConfig(({ mode }) => {
         }
       },
       build: {
+        rollupOptions: {
+          input: {
+            main: path.resolve(process.cwd(), 'index.html'),
+          },
+          output: {
+            manualChunks(id) {
+              if (id.includes('node_modules')) {
+                return 'vendor';
+              }
+            }
+          }
+        },
         outDir: 'dist',
         emptyOutDir: true,
         target: 'esnext'

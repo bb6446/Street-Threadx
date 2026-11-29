@@ -19,7 +19,7 @@ import {
   createUserWithEmailAndPassword,
   updateProfile
 } from 'firebase/auth';
-import { initializeFirestore } from 'firebase/firestore';
+import { initializeFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from './firebase-applet-config.json';
 
@@ -54,6 +54,18 @@ export const db = initializeFirestore(app, {
   ignoreUndefinedProperties: true
 } as any, firestoreDbId);
 
+// Validate connection to Firestore on startup
+async function testConnection() {
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+testConnection();
+
 // Recaptcha and Other Providers
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -85,50 +97,23 @@ export const signInWithGoogle = async () => {
   try {
     // Explicitly use the resolver in the call for better iframe support
     const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
-    console.log("Google Sign-In success! Raw Firebase Auth UserCredential result:", result);
-    
-    // Access Google OAuth Access Token if available
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    console.log("Extracted Google Auth Credential Object:", credential);
-    if (credential) {
-      console.log("Google OAuth 2.0 Access Token:", credential.accessToken);
-      console.log("Google OAuth 2.0 ID Token:", credential.idToken);
-    }
-    
-    // Log authenticated user property details
-    if (result.user) {
-      console.log("Authenticated User Details:", {
-        uid: result.user.uid,
-        email: result.user.email,
-        emailVerified: result.user.emailVerified,
-        displayName: result.user.displayName,
-        photoURL: result.user.photoURL,
-        isAnonymous: result.user.isAnonymous,
-        providerId: result.user.providerId
-      });
-      
-      try {
-        const idTokenResult = await result.user.getIdTokenResult();
-        console.log("Firebase Auth User Token Claims and Details:", idTokenResult);
-      } catch (tokenErr) {
-        console.warn("Failed to retrieve extra IdTokenResult:", tokenErr);
-      }
-    }
-
+    console.log("Google Sign-In success!");
     return result.user;
   } catch (error: any) {
     console.error("Google Sign-In failure caught in firebase.ts. Complete Error Object:", error);
-    console.error("Error Code:", error?.code);
-    console.error("Error Message:", error?.message);
-    console.error("Error Email (if available from Google connection):", error?.email);
-    console.error("Error Credential or Context (if available):", error?.credential);
+    
+    // Check if running in iframe
+    const isInIframe = window.self !== window.top;
     
     if (error.code === 'auth/popup-closed-by-user' || error.code === 'auth/cancelled-popup-request') {
-      console.error("Google Sign-In: Popup closed by user or cancelled. This can happen if the window is closed manually, blocked by a browser extension, or due to iframe restrictions.");
+      console.error("Google Sign-In: Popup closed by user or cancelled.");
+      if (isInIframe) {
+        console.error("Note: This often fails in iframes. Please try 'Open in New Tab' to sign in.");
+      }
     } else if (error.code === 'auth/popup-blocked') {
       console.error("Google Sign-In: Popup was blocked by the browser. Please allow popups for this site.");
-    } else if (error.code === 'auth/network-request-failed') {
-      console.error("Google Sign-In: Network request failed. This is often caused by iframe cross-origin restrictions in preview environments. Try using 'Open in New Tab'.");
+    } else if (error.code === 'auth/network-request-failed' || error.code === 'auth/internal-error') {
+      console.error("Google Sign-In: Network or internal error. This is often caused by iframe cross-origin restrictions. Please try 'Open in New Tab' to sign in.");
     } else {
       console.error("Google Sign-In Error details:", error);
     }

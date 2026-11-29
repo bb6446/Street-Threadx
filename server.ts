@@ -3,6 +3,8 @@ import path from "path";
 import Stripe from 'stripe';
 import multer from 'multer';
 import * as gemini from './server/gemini_service';
+import { SUPPORTED_CARRIERS, generateLiveCarrierTracking } from './server/carrierTracking';
+import { getOrAdvanceMockGpsTelemetry } from './server/mockGpsTracking';
 import { v4 as uuidv4 } from 'uuid';
 import cors from 'cors';
 
@@ -23,7 +25,12 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  app.use(cors());
+  app.use(cors({
+    origin: true,
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  }));
   app.use(express.json({ limit: '50mb' }));
   app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
@@ -35,12 +42,27 @@ async function startServer() {
   // Removed file upload route as it's fully client-side now
 
 
-  app.post("/api/upload", multer().single("file"), async (req, res) => {
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: 100 * 1024 * 1024, // 100MB limit for high-quality MP4/Assets
+    },
+  });
+
+  app.post("/api/upload", upload.single("file"), async (req, res) => {
+    console.log("Upload request received");
     try {
-      if (!req.file) throw new Error("No file uploaded");
-      const { adminStorage } = await import('./firebase-admin');
+      if (!req.file) {
+        console.error("No file in request");
+        throw new Error("No file uploaded");
+      }
+      console.log("File received:", req.file.originalname, req.file.mimetype, req.file.size);
+      const adminModule = await import('./firebase-admin');
+      const adminStorage = adminModule.adminStorage;
+      console.log("adminStorage imported:", !!adminStorage);
       
       if (!adminStorage) {
+         console.error("adminStorage not initialized");
          throw new Error("Admin SDK or storage not initialized");
       }
 
@@ -48,6 +70,7 @@ async function startServer() {
       const originalName = req.file.originalname;
       const blobName = `uploads/${Date.now()}_${originalName.replace(/[^a-zA-Z0-9.]/g, '_')}`;
       
+      console.log("Attempting to upload to bucket with blobName:", blobName);
       const bucket = adminStorage.bucket();
       const file = bucket.file(blobName);
       
@@ -56,17 +79,16 @@ async function startServer() {
         public: true,
       });
 
+      console.log("Upload successful");
       const url = `https://storage.googleapis.com/${bucket.name}/${blobName}`;
       res.json({ url });
     } catch (error: any) {
+      console.error("Upload error:", error);
       const errMsg = error.message || String(error);
       if (errMsg.includes('bucket does not exist')) {
-        console.warn("Storage upload skipped: Bucket does not exist. Frontend will fallback to local base64 compression.");
-      } else {
-        console.warn("Upload fallback triggered");
+        console.warn("Storage upload skipped: Bucket does not exist.");
       }
-      // Detailed fallback for iframe issues or if IAM fails
-      res.status(500).json({ error: "Storage upload failed. Fallback triggered." });
+      res.status(500).json({ error: "Storage upload failed: " + errMsg });
     }
   });
 
@@ -185,7 +207,9 @@ async function startServer() {
       const result = await gemini.generateChatAgentResponse(message, products, customerInfo, cartItems, imageBase64DataUrl);
       res.json({ response: result });
     } catch (error: any) {
-      res.status(500).json({ error: error.message });
+      console.warn("AI chat response server handler caught error, using fallback:", error?.message);
+      const fallback = gemini.getFallbackChatResponse(req.body?.message || '', req.body?.products || [], req.body?.customerInfo, req.body?.cartItems || []);
+      res.json({ response: fallback });
     }
   });
 
@@ -199,7 +223,7 @@ async function startServer() {
     }
   });
 
-  app.post("/api/ai/generate-monitor-reply", async (req, res) => {
+  app.post("/api/ai/gen-assistant-reply", async (req, res) => {
     try {
       const { query, coreStats } = req.body;
       const result = await gemini.generateAgentMonitorReply(query, coreStats);
@@ -209,7 +233,7 @@ async function startServer() {
     }
   });
 
-  app.post("/api/ai/generate-analytics", async (req, res) => {
+  app.post("/api/ai/gen-stats-report", async (req, res) => {
     try {
       const { stats } = req.body;
       const result = await gemini.generateAnalyticsReport(stats);
@@ -279,6 +303,80 @@ async function startServer() {
     }
   });
 
+  app.post('/api/notify-price-drop', async (req, res) => {
+    try {
+      const { email, productId, productName, productImage, oldPrice, newPrice, targetPrice } = req.body;
+      if (!email || !productId || typeof newPrice !== 'number') {
+        return res.status(400).json({ error: 'Missing required price alert fields' });
+      }
+
+      const { sendEmailNotification } = await import('./server/emailService');
+      const origin = req.headers.origin || req.headers.referer || (req.protocol + '://' + req.get('host'));
+      const productUrl = `${origin}/#product=${productId}`;
+      const savings = oldPrice && oldPrice > newPrice ? oldPrice - newPrice : 0;
+
+      const subject = `Price Drop Alert: ${productName || 'Product'} is now ৳${newPrice.toLocaleString()}!`;
+      const text = `Good news! ${productName || 'Your watched item'} has dropped to BDT ${newPrice.toLocaleString()} (below your target threshold of BDT ${Number(targetPrice).toLocaleString()}). Shop now: ${productUrl}`;
+      const html = `<div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0a0a0a; color: #f4f4f5; border: 1px solid #27272a;">
+        <h2 style="color: #0055ff; margin-top: 0;">STREET THREADX.</h2>
+        <p style="font-size: 15px; color: #e4e4e7;">Price drop detected for an item on your watchlist:</p>
+        ${productImage ? `<img src="${productImage}" alt="${productName}" style="width: 100%; max-height: 280px; object-fit: cover; border: 1px solid #27272a; margin-bottom: 16px;" />` : ''}
+        <h3 style="margin: 0 0 8px 0; color: #ffffff;">${productName || 'Featured Garment'}</h3>
+        <p style="margin: 4px 0; font-size: 16px;">
+          <strong style="color: #10b981; font-size: 22px;">৳${newPrice.toLocaleString()}</strong>
+          ${oldPrice && oldPrice > newPrice ? `<span style="text-decoration: line-through; color: #71717a; margin-left: 10px;">৳${Number(oldPrice).toLocaleString()}</span>` : ''}
+        </p>
+        <p style="font-size: 13px; color: #a1a1aa;">Your target threshold: ৳${Number(targetPrice).toLocaleString()}${savings > 0 ? ` · You save ৳${savings.toLocaleString()}` : ''}</p>
+        <p style="margin-top: 20px;">
+          <a href="${productUrl}" style="display: inline-block; padding: 12px 24px; background-color: #0055ff; color: #ffffff; text-decoration: none; font-weight: bold;">View Product</a>
+        </p>
+      </div>`;
+
+      const result = await sendEmailNotification(email, subject, text, html);
+      res.json({ success: true, previewUrl: result?.previewUrl || '' });
+    } catch (error) {
+      console.error('Error sending price drop email:', error);
+      res.status(500).json({ error: 'Failed to send price drop notification' });
+    }
+  });
+
+  app.post('/api/notify-restock', async (req, res) => {
+    try {
+      const { email, productId, productName, productImage, size, color, price, restockedQty } = req.body;
+      if (!email || !productId || !size) {
+        return res.status(400).json({ error: 'Missing required restock alert fields' });
+      }
+
+      const { sendEmailNotification } = await import('./server/emailService');
+      const origin = req.headers.origin || req.headers.referer || (req.protocol + '://' + req.get('host'));
+      const productUrl = `${origin}/#product=${productId}`;
+      const sizeLabel = color ? `Size ${size} (${color})` : `Size ${size}`;
+      const formattedPrice = typeof price === 'number' && !isNaN(price) ? `৳${price.toLocaleString()}` : '';
+
+      const subject = `Back in Stock: ${productName || 'Product'} (${sizeLabel})`;
+      const text = `Good news! ${productName || 'Your watched item'} is back in stock in ${sizeLabel}${formattedPrice ? ` for ${formattedPrice}` : ''}. Grab yours before it sells out again: ${productUrl}`;
+      const html = `<div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0a0a0a; color: #f4f4f5; border: 1px solid #27272a;">
+        <h2 style="color: #0055ff; margin-top: 0;">STREET THREADX.</h2>
+        <p style="font-size: 15px; color: #e4e4e7;">The size you requested is officially back in stock:</p>
+        ${productImage ? `<img src="${productImage}" alt="${productName || 'Product'}" style="width: 100%; max-height: 280px; object-fit: cover; border: 1px solid #27272a; margin-bottom: 16px;" />` : ''}
+        <h3 style="margin: 0 0 8px 0; color: #ffffff;">${productName || 'Featured Garment'}</h3>
+        <p style="margin: 6px 0; font-size: 15px; color: #10b981; font-weight: bold;">
+          Restocked Option: ${sizeLabel}${typeof restockedQty === 'number' && restockedQty > 0 ? ` (${restockedQty} unit${restockedQty > 1 ? 's' : ''} available)` : ''}
+        </p>
+        ${formattedPrice ? `<p style="margin: 4px 0; font-size: 18px; font-weight: bold; color: #ffffff;">${formattedPrice}</p>` : ''}
+        <p style="margin-top: 20px;">
+          <a href="${productUrl}" style="display: inline-block; padding: 12px 24px; background-color: #0055ff; color: #ffffff; text-decoration: none; font-weight: bold;">Shop ${sizeLabel} Now</a>
+        </p>
+      </div>`;
+
+      const result = await sendEmailNotification(email, subject, text, html);
+      res.json({ success: true, previewUrl: result?.previewUrl || '' });
+    } catch (error) {
+      console.error('Error sending restock alert email:', error);
+      res.status(500).json({ error: 'Failed to send restock notification' });
+    }
+  });
+
   app.post('/api/create-checkout-session', async (req, res) => {
     try {
       const { items, customerEmail, shippingCost } = req.body;
@@ -345,6 +443,193 @@ async function startServer() {
     }
   });
 
+  // Real-Time Carrier Tracking API
+  app.get("/api/carrier/providers", (req, res) => {
+    res.json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      providers: SUPPORTED_CARRIERS
+    });
+  });
+
+  app.get("/api/carrier/track/:trackingNumber", (req, res) => {
+    try {
+      const trackingNumber = req.params.trackingNumber;
+      const {
+        orderId = 'ORD-ONLINE',
+        carrierProvider,
+        shippingAddress = 'Dhaka, Bangladesh',
+        orderDate,
+        orderTime,
+        status = 'PENDING',
+        forceNextStage
+      } = req.query as Record<string, string>;
+
+      const trackingData = generateLiveCarrierTracking({
+        orderId,
+        trackingNumber,
+        carrierProvider,
+        shippingAddress,
+        orderDate,
+        orderTime,
+        currentOrderStatus: status,
+        forceNextStage: forceNextStage === 'true'
+      });
+
+      res.json({
+        success: true,
+        source: 'LIVE_CARRIER_GATEWAY',
+        timestamp: new Date().toISOString(),
+        tracking: trackingData
+      });
+    } catch (err: any) {
+      console.error("Carrier tracking endpoint error:", err);
+      res.status(500).json({ error: "Failed to query real-time carrier API: " + err.message });
+    }
+  });
+
+  app.post("/api/carrier/sync-order", (req, res) => {
+    try {
+      const {
+        orderId,
+        trackingNumber,
+        carrierProvider,
+        shippingAddress,
+        orderDate,
+        orderTime,
+        currentOrderStatus,
+        forceNextStage
+      } = req.body;
+
+      if (!orderId) {
+        return res.status(400).json({ error: "orderId is required" });
+      }
+
+      const trackingData = generateLiveCarrierTracking({
+        orderId,
+        trackingNumber,
+        carrierProvider,
+        shippingAddress,
+        orderDate,
+        orderTime,
+        currentOrderStatus,
+        forceNextStage: !!forceNextStage
+      });
+
+      res.json({
+        success: true,
+        orderId,
+        source: 'CARRIER_LIVE_TELEMETRY',
+        timestamp: new Date().toISOString(),
+        tracking: trackingData,
+        recommendedOrderStatus: trackingData.orderStatus
+      });
+    } catch (err: any) {
+      console.error("Carrier sync order error:", err);
+      res.status(500).json({ error: "Carrier sync failed: " + err.message });
+    }
+  });
+
+  app.post("/api/carrier/batch-sync", (req, res) => {
+    try {
+      const { orders = [] } = req.body;
+      const syncedOrders = orders.map((o: any) => {
+        const trackingData = generateLiveCarrierTracking({
+          orderId: o.id,
+          trackingNumber: o.trackingNumber,
+          carrierProvider: o.trackingProvider,
+          shippingAddress: o.shippingAddress,
+          orderDate: o.date,
+          orderTime: o.time,
+          currentOrderStatus: o.status
+        });
+        return {
+          orderId: o.id,
+          tracking: trackingData,
+          newStatus: trackingData.orderStatus,
+          statusChanged: trackingData.orderStatus !== o.status
+        };
+      });
+
+      res.json({
+        success: true,
+        source: 'BATCH_CARRIER_SYNC',
+        timestamp: new Date().toISOString(),
+        count: syncedOrders.length,
+        syncedOrders
+      });
+    } catch (err: any) {
+      console.error("Batch carrier sync error:", err);
+      res.status(500).json({ error: "Batch carrier sync failed: " + err.message });
+    }
+  });
+
+  // Real-Time Mock GPS Location Tracking API for Active Shipments
+  app.get("/api/tracking/gps/:orderId", (req, res) => {
+    try {
+      const orderId = req.params.orderId;
+      const {
+        status = 'SHIPPED',
+        shippingAddress = 'Dhaka, Bangladesh',
+        trackingNumber,
+        carrierProvider,
+        advance,
+        reset
+      } = req.query as Record<string, string>;
+
+      const telemetry = getOrAdvanceMockGpsTelemetry({
+        orderId,
+        status,
+        shippingAddress,
+        trackingNumber,
+        carrierProvider,
+        advanceStep: advance === 'true',
+        reset: reset === 'true'
+      });
+
+      res.json({
+        success: true,
+        timestamp: new Date().toISOString(),
+        telemetry
+      });
+    } catch (err: any) {
+      console.error("Mock GPS tracking GET error:", err);
+      res.status(500).json({ error: "Failed to fetch live GPS telemetry: " + err.message });
+    }
+  });
+
+  app.post("/api/tracking/gps/:orderId/ping", (req, res) => {
+    try {
+      const orderId = req.params.orderId;
+      const {
+        status = 'SHIPPED',
+        shippingAddress = 'Dhaka, Bangladesh',
+        trackingNumber,
+        carrierProvider,
+        reset = false
+      } = req.body || {};
+
+      const telemetry = getOrAdvanceMockGpsTelemetry({
+        orderId,
+        status,
+        shippingAddress,
+        trackingNumber,
+        carrierProvider,
+        advanceStep: true,
+        reset: Boolean(reset)
+      });
+
+      res.json({
+        success: true,
+        timestamp: new Date().toISOString(),
+        telemetry
+      });
+    } catch (err: any) {
+      console.error("Mock GPS tracking PING error:", err);
+      res.status(500).json({ error: "Failed to ping live GPS telemetry: " + err.message });
+    }
+  });
+
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -354,10 +639,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const buildPath = path.join(process.cwd(), "dist");
-    app.use(express.static(buildPath));
+    const distPath = path.join(process.cwd(), "dist");
+    app.use(express.static(distPath));
     app.get("*all", (req, res) => {
-      res.sendFile(path.join(buildPath, "index.html"));
+      res.sendFile(path.join(distPath, "index.html"));
     });
   }
 

@@ -86,7 +86,7 @@ async function ensureAuth(retries = 3) {
         }
 
         if (error.code === 'auth/admin-restricted-operation') {
-          console.warn("StreetThreadX: Anonymous auth restricted by project policy.");
+          // Anonymous auth restricted by project policy.
         } else if (error.code === 'auth/operation-not-allowed') {
           console.warn("StreetThreadX: Anonymous auth disabled in Firebase console.");
         } else {

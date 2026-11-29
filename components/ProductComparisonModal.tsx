@@ -2,6 +2,7 @@ import React from 'react';
 import { Product } from '../types';
 import { X, Check, ArrowRightLeft } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
+import { LazyImage } from './LazyImage';
 
 interface Props {
   isOpen: boolean;
@@ -28,19 +29,19 @@ export const ProductComparisonModal: React.FC<Props> = ({ isOpen, onClose, produ
           initial={{ opacity: 0, scale: 0.9, y: 20 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.9, y: 20 }}
-          className="relative w-full max-w-5xl bg-[#010816] border border-[#0044cc]/40 rounded-3xl shadow-2xl overflow-hidden"
+          className="relative w-full max-w-5xl max-h-[92dvh] flex flex-col bg-[#010816] border border-[#0044cc]/40 rounded-3xl shadow-2xl overflow-hidden"
         >
-          <div className="flex items-center justify-between p-6 border-b border-[#0044cc]/20 bg-gradient-to-r from-[#001433] to-[#010816]">
+          <div className="flex items-center justify-between p-4 sm:p-6 border-b border-[#0044cc]/20 bg-gradient-to-r from-[#001433] to-[#010816] shrink-0">
             <div className="flex items-center gap-3">
               <ArrowRightLeft className="text-[#0055ff] w-5 h-5" />
               <h2 className="text-sm font-black uppercase tracking-[0.2em] text-white">Compare_Products</h2>
             </div>
-            <button onClick={onClose} className="text-zinc-500 hover:text-white transition-colors">
-              <X size={24} />
+            <button type="button" onClick={onClose} aria-label="Close comparison" className="w-11 h-11 flex items-center justify-center text-zinc-400 hover:text-white transition-colors cursor-pointer">
+              <X size={22} />
             </button>
           </div>
 
-          <div className="p-4 md:p-8 overflow-x-auto">
+          <div className="p-4 md:p-8 overflow-auto flex-1">
             <div className="min-w-[600px] grid grid-cols-4 gap-4 md:gap-8">
               {/* Feature Labels Column */}
               <div className="space-y-12 py-12 border-r border-[#0044cc]/10">
@@ -56,15 +57,22 @@ export const ProductComparisonModal: React.FC<Props> = ({ isOpen, onClose, produ
               {products.map(product => (
                 <div key={product.id} className="space-y-12 text-center relative group">
                   <button 
+                    type="button"
                     onClick={() => onRemove(product)}
-                    className="absolute -top-2 -right-2 bg-rose-500 text-white p-1 rounded-full opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                    aria-label={`Remove ${product.name} from comparison`}
+                    className="absolute -top-2 -right-2 w-9 h-9 flex items-center justify-center bg-rose-500 text-white rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity z-10 cursor-pointer shadow-md"
                   >
-                    <X size={12} />
+                    <X size={14} />
                   </button>
 
                   <div className="flex flex-col items-center gap-4">
                     <div className="w-full aspect-[4/5] rounded-2xl overflow-hidden bg-[#001433] border border-[#0044cc]/30">
-                      <img src={product.images[0]} alt={product.name} className="w-full h-full object-cover" />
+                      <LazyImage
+                        src={product.images?.[0]}
+                        fallbackSrc="https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800"
+                        alt={product.name}
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                     <h3 className="text-xs font-black uppercase tracking-tight text-white line-clamp-2 min-h-[32px]">{product.name}</h3>
                   </div>

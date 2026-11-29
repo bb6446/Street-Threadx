@@ -86,8 +86,22 @@ service cloud.firestore {
     }
 
     // --- Newsletters Collection ---
+    function isValidNewsletterSubscription(data) {
+      return data.keys().hasAll(['email', 'subscribedAt', 'status']) &&
+        data.keys().hasOnly(['email', 'subscribedAt', 'status', 'source', 'welcomeCode', 'updatedAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.subscribedAt is string && data.subscribedAt.size() > 0 && data.subscribedAt.size() <= 64 &&
+        data.status in ['active', 'unsubscribed'] &&
+        (!data.keys().hasAny(['source']) || data.source in ['homepage_popup', 'footer']) &&
+        (!data.keys().hasAny(['welcomeCode']) || (data.welcomeCode is string && data.welcomeCode.size() <= 32)) &&
+        (!data.keys().hasAny(['updatedAt']) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
     match /newsletters/{subscriptionId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow create: if isValidId(subscriptionId) && isValidNewsletterSubscription(incoming());
+      allow update: if isValidId(subscriptionId) && isValidNewsletterSubscription(incoming());
+      allow delete: if true;
     }
 
     // --- Custom Forms ---
@@ -98,6 +112,32 @@ service cloud.firestore {
     // --- Custom Form Submissions ---
     match /custom_form_submissions/{submissionId} {
       allow read, write: if true;
+    }
+
+    // --- Price Alerts Collection ---
+    match /PriceAlerts/{alertId} {
+      allow read: if true;
+      allow create, update: if
+        incoming().keys().hasAll(['userEmail', 'productId', 'targetPrice', 'status', 'createdAt']) &&
+        incoming().userEmail is string && incoming().userEmail.size() > 0 && incoming().userEmail.size() <= 200 &&
+        incoming().productId is string && incoming().productId.size() > 0 && incoming().productId.size() <= 128 &&
+        incoming().targetPrice is number && incoming().targetPrice > 0 &&
+        incoming().status in ['ACTIVE', 'TRIGGERED', 'CANCELLED'];
+      allow delete: if true;
+    }
+
+    // --- Size Restock Alerts Collection ---
+    match /RestockAlerts/{alertId} {
+      allow read: if true;
+      allow create, update: if
+        incoming().keys().hasAll(['userEmail', 'productId', 'size', 'status', 'createdAt']) &&
+        incoming().keys().hasOnly(['userEmail', 'userId', 'productId', 'productName', 'productImage', 'size', 'color', 'status', 'createdAt', 'updatedAt', 'notifiedAt', 'restockedQty']) &&
+        incoming().userEmail is string && incoming().userEmail.size() > 3 && incoming().userEmail.size() <= 200 &&
+        incoming().productId is string && incoming().productId.size() > 0 && incoming().productId.size() <= 128 &&
+        incoming().size is string && incoming().size.size() > 0 && incoming().size.size() <= 32 &&
+        incoming().status in ['ACTIVE', 'NOTIFIED', 'CANCELLED'] &&
+        incoming().createdAt is string && incoming().createdAt.size() <= 64;
+      allow delete: if true;
     }
   }
 }

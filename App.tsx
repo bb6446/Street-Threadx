@@ -1,11 +1,12 @@
 
 
 import ReactGA from 'react-ga4';
-import { Facebook, Instagram, Linkedin, Twitter, Youtube, ArrowRightLeft, X, Share2, Link, Ruler, ArrowUp, Heart, Camera, Upload, Trash2, Maximize2, Star, Eye, ShoppingBag, AlertTriangle, CheckCircle2, Tag } from 'lucide-react';
+import { Facebook, Instagram, Linkedin, Twitter, Youtube, ArrowRightLeft, X, Share2, Link, Ruler, ArrowUp, Heart, Camera, Upload, Trash2, Maximize2, Star, Eye, ShoppingBag, AlertTriangle, CheckCircle2, Tag, Bell, BellRing } from 'lucide-react';
 import { motion, AnimatePresence, useMotionValue, useTransform, useSpring } from 'motion/react';
-import { ViewState, Product, CartItem, Review, AdminRole, AdminUser, LogEntry, SocialSettings, SocialReferral, Order, DiscountCode, Customer, ChatSession, ChatMessage, Expense } from './types';
+import { ViewState, Product, CartItem, Review, AdminRole, AdminUser, LogEntry, SocialSettings, SocialReferral, Order, OrderItem, DiscountCode, Customer, ChatSession, ChatMessage, Expense, PriceAlert, RestockAlert } from './types';
 import { MOCK_PRODUCTS, ACCENT_COLOR } from './constants';
 import React, { useState, useEffect, useMemo, useRef, Suspense, lazy } from 'react';
+import { useOrderStatusNotifications } from './hooks/useOrderStatusNotifications';
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 import { LiveEditorPanel } from './components/LiveEditorPanel';
 const CustomerPortal = lazy(() => import('./components/CustomerPortal'));
@@ -15,9 +16,15 @@ import { SmartOrderPreview } from './components/SmartOrderPreview';
 import { ChatWidget } from './components/ChatWidget';
 import { ProductComparisonModal } from './components/ProductComparisonModal';
 import { SizeGuideModal } from './components/SizeGuideModal';
+import { PriceDropAlertModal } from './components/PriceDropAlertModal';
+import { RestockAlertModal } from './components/RestockAlertModal';
+import { LazyImage } from './components/LazyImage';
+import { RecentSalesFeed } from './components/RecentSalesFeed';
 import { generateChatAgentResponse } from './services/geminiService';
 import { chatService } from './services/chatService';
 import { expenseService } from './services/expenseService';
+import { priceAlertService } from './services/priceAlertService';
+import { restockAlertService, getSizeStock } from './services/restockAlertService';
 import { auth, db, storage, signInWithGoogle, logOut, setupRecaptcha, signInWithPhone } from './firebase';
 import { onAuthStateChanged, ConfirmationResult } from 'firebase/auth';
 import { ref, uploadBytes, getDownloadURL, uploadBytesResumable } from 'firebase/storage';
@@ -28,9 +35,28 @@ import { subscribeToCustomers, saveCustomerToFirestore, updateCustomer } from '.
 import { settingsService } from './services/settingsService';
 import { adminService } from './services/adminService';
 import { StoreSettingsProvider, useStoreSettings } from './hooks/useStoreSettings';
+import { ThemeProvider, useTheme } from './hooks/useTheme';
 import { AdminProtectedRoute } from './components/AdminProtectedRoute';
 import { useDocumentMetadata } from './hooks/useDocumentMetadata';
 import { NewsletterSubscription } from './components/NewsletterSubscription';
+import { NewsletterPopup } from './components/NewsletterPopup';
+import { Navbar } from './components/Navbar';
+import { Footer } from './components/Footer';
+import { ProductImageSwiper } from './components/ProductImageSwiper';
+import { CountdownTimer } from './components/CountdownTimer';
+import { StockProgressBar } from './components/StockProgressBar';
+import { TiltCard } from './components/TiltCard';
+import { BehanceIcon } from './components/Icons';
+import { StoreView } from './components/views/StoreView';
+import { WishlistView } from './components/views/WishlistView';
+import { SupportView } from './components/views/SupportView';
+import { AdminLoginView } from './components/views/AdminLoginView';
+import { CustomerLoginView } from './components/views/CustomerLoginView';
+import { CustomerProfileView } from './components/views/CustomerProfileView';
+import { OrderPreviewView } from './components/views/OrderPreviewView';
+import { CartDrawer } from './components/CartDrawer';
+import { QuickViewModal } from './components/QuickViewModal';
+import { SearchDrawer } from './components/SearchDrawer';
 import firebaseAppletConfig from './firebase-applet-config.json';
 
 // --- Color Mapping Helper ---
@@ -43,770 +69,28 @@ const COLOR_MAP: Record<string, string> = {
   'Black': '#000000',
 };
 
-// --- Custom Behance Logo ---
-const BehanceIcon = ({ size = 16, className = "" }: { size?: number, className?: string }) => (
-  <svg 
-    viewBox="0 0 24 24" 
-    width={size} 
-    height={size} 
-    fill="currentColor" 
-    className={className}
-  >
-    <path d="M8.2 5h-4.2v14h4.5c2.3 0 4.1-1.3 4.1-3.6 0-1.8-1-2.9-2.6-3.3 1.2-.5 2-1.6 2-3 0-2.3-1.6-4.1-3.8-4.1zm-2.2 2.3h1.8c1.1 0 1.8.6 1.8 1.6s-.7 1.6-1.8 1.6h-1.8v-3.2zm2 9.5h-2v-3.5h1.9c1.2 0 1.9.7 1.9 1.7 0 1.1-.7 1.8-1.8 1.8zm11-.3c-1.3 0-2.3-.9-2.4-2.2h5c0-2.4-1.5-4.4-4-4.4s-4.2 2-4.2 4.6c0 2.8 1.8 4.7 4.5 4.7 2 0 3.6-.9 4.1-2.4l-1.8-.7c-.3.7-.8 1-1.2 1zm-1.5-4.2h-2.4c.1-1 .7-1.5 1.2-1.5s1.1.5 1.2 1.5zm-2.8-4.6h3.4V10h-3.4V7.7z"/>
-  </svg>
-);
-
-const CountdownTimer: React.FC<{ endTime: string; title: string }> = ({ endTime, title }) => {
-  const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number } | null>(null);
-
-  useEffect(() => {
-    const calculateTimeLeft = () => {
-      const difference = +new Date(endTime) - +new Date();
-      if (difference > 0) {
-        setTimeLeft({
-          days: Math.floor(difference / (1000 * 60 * 60 * 24)),
-          hours: Math.floor((difference / (1000 * 60 * 60)) % 24),
-          minutes: Math.floor((difference / 1000 / 60) % 60),
-          seconds: Math.floor((difference / 1000) % 60)
-        });
-      } else {
-        setTimeLeft(null);
-      }
-    };
-
-    const timer = setInterval(calculateTimeLeft, 1000);
-    calculateTimeLeft();
-    return () => clearInterval(timer);
-  }, [endTime]);
-
-  if (!timeLeft) return null;
-
-  return (
-    <div className="flex flex-col gap-2 mt-4 animate-in fade-in slide-in-from-left-4 duration-1000">
-      <div className="flex items-center gap-2">
-        <div className="w-2 h-2 rounded-full bg-rose-600 animate-pulse"></div>
-        <span className="text-[10px] font-black uppercase tracking-[0.3em] text-rose-500">{title} ENDS IN</span>
-      </div>
-      <div className="flex gap-4">
-        {[
-          { label: 'D', value: timeLeft.days },
-          { label: 'H', value: timeLeft.hours },
-          { label: 'M', value: timeLeft.minutes },
-          { label: 'S', value: timeLeft.seconds }
-        ].map((item, idx) => (
-          <div key={idx} className="flex flex-col items-center">
-            <div className="bg-black/80 backdrop-blur-md border border-zinc-800 w-12 h-12 flex items-center justify-center">
-              <span className="text-xl font-black heading-font text-white">{String(item.value).padStart(2, '0')}</span>
-            </div>
-            <span className="text-[8px] font-black text-zinc-500 mt-1 uppercase tracking-widest">{item.label}</span>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
+// --- Custom Icons, Timers, and Progress Bars moved to components/ ---
 
 // --- Subcomponents ---
 
-const ProductImageSwiper: React.FC<{
-  product: Product;
-  compareList: Product[];
-  wishlist: Product[];
-  toggleCompare: (p: Product) => void;
-  toggleWishlist: (p: Product) => void;
-  setQuickViewProduct: (p: Product) => void;
-  setSelectedSize: (size: string) => void;
-  addToCart: (p: Product, size: string, color?: string, qty?: number, bypass?: boolean, direct?: boolean) => void;
-}> = ({ product, compareList, wishlist, toggleCompare, toggleWishlist, setQuickViewProduct, setSelectedSize, addToCart }) => {
-  const [activeImgIdx, setActiveImgIdx] = useState(0);
-  const touchStartX = useRef<number | null>(null);
-  const touchStartY = useRef<number | null>(null);
+// --- UI Components moved to components/ ---
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.touches[0].clientX;
-    touchStartY.current = e.touches[0].clientY;
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartX.current === null || touchStartY.current === null) return;
-    const touchEndX = e.changedTouches[0].clientX;
-    const touchEndY = e.changedTouches[0].clientY;
-    
-    const diffX = touchStartX.current - touchEndX;
-    const diffY = touchStartY.current - touchEndY;
-    
-    // Validate horizontal swipe vs vertical scroll
-    if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 40) {
-      if (diffX > 0) {
-        // Swiped left - show next image
-        setActiveImgIdx((prev) => (prev + 1) % product.images.length);
-      } else {
-        // Swiped right - show previous image
-        setActiveImgIdx((prev) => (prev - 1 + product.images.length) % product.images.length);
-      }
-    }
-    
-    touchStartX.current = null;
-    touchStartY.current = null;
-  };
-
-  const hasMultipleImages = product.images && product.images.length > 1;
-
-  return (
-    <div 
-      className="relative w-full aspect-[1/1] sm:aspect-[4/5] md:aspect-[3/4] object-contain overflow-hidden rounded-xl bg-[#001433] border border-[#0044cc]/40 shadow-[inset_0_0_25px_rgba(0,60,255,0.1)] transition-all duration-500 group-hover:border-[#0066ff] cursor-pointer"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      onClick={() => {
-        setSelectedSize('');
-        setQuickViewProduct(product);
-        ReactGA.event({
-          category: "Ecommerce",
-          action: "view_item",
-          label: product.name,
-          value: product.price
-        });
-      }}
-    >
-      <img 
-        loading="lazy" 
-        src={product.images?.[activeImgIdx] || 'https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800'} 
-        className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-110" 
-        alt={product.name} 
-        referrerPolicy="no-referrer" 
-      />
-      
-      {/* Swipe Indicators */}
-      {hasMultipleImages && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 z-20 bg-black/60 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/10">
-          {product.images.map((_, i) => (
-            <button
-              key={i}
-              onClick={(e) => {
-                e.stopPropagation();
-                setActiveImgIdx(i);
-              }}
-              className={`w-1.5 h-1.5 rounded-full transition-all duration-300 ${
-                i === activeImgIdx ? 'bg-[#0055ff] w-3' : 'bg-white/40'
-              }`}
-              aria-label={`Go to image ${i + 1}`}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Swipe Overlay Help Text purely for Mobile */}
-      {hasMultipleImages && (
-        <span className="absolute bottom-3 right-3 text-[7px] font-black uppercase text-white/70 bg-black/65 backdrop-blur-md px-2 py-0.5 rounded-sm tracking-widest pointer-events-none md:hidden border border-white/5 shadow-[0_2px_10px_rgba(0,0,0,0.5)]">
-          Swipe
-        </span>
-      )}
-
-      <button 
-        onClick={(e) => { 
-          e.stopPropagation(); 
-          setSelectedSize('');
-          setQuickViewProduct(product);
-        }}
-        className="absolute top-24 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center bg-black/40 backdrop-blur-md text-zinc-400 hover:text-[#0055ff] hover:bg-white border border-white/10 shadow-lg active:scale-95 transition-all"
-        title="Quick View"
-      >
-        <Maximize2 size={13} />
-      </button>
-
-      <div className="absolute top-4 left-4 flex flex-col gap-2 z-10">
-        {product.isNewArrival && (
-          <div className="bg-gradient-to-r from-[#0044cc] to-[#0099ff] border border-[#66bcff] shadow-[0_5px_15px_rgba(0,150,255,0.5)] rounded-md text-white text-[9px] font-black px-3 py-1.5 uppercase tracking-[0.2em] w-fit">New</div>
-        )}
-        {product.originalPrice && product.originalPrice > product.price && (
-          <div className="bg-gradient-to-r from-rose-600 to-rose-400 border border-rose-300 shadow-[0_5px_15px_rgba(225,29,72,0.5)] rounded-md text-white text-[9px] font-black px-3 py-1.5 uppercase tracking-[0.2em] w-fit">Sale</div>
-        )}
-        {product.stock > 0 && product.stock < 5 && (
-          <div className="bg-rose-500/90 backdrop-blur-md border border-rose-400 shadow-[0_5px_15px_rgba(244,63,94,0.5)] rounded-md text-white text-[9px] font-black px-3 py-1.5 uppercase tracking-widest flex items-center gap-1 w-fit animate-pulse">
-            <svg xmlns="http://www.w3.org/2000/svg" className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-            Low Stock
-          </div>
-        )}
-      </div>
-
-      <button 
-        onClick={(e) => { e.stopPropagation(); toggleCompare(product); }}
-        className={`absolute top-4 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all ${compareList.some(p => p.id === product.id) ? 'bg-[#0055ff] text-white shadow-[0_0_15px_rgba(0,85,255,0.6)] border border-blue-400/30' : 'bg-black/40 backdrop-blur-md text-zinc-400 hover:text-white border border-white/10'}`}
-        title="Compare Product"
-      >
-        <ArrowRightLeft size={14} />
-      </button>
-
-      <button 
-        onClick={(e) => { e.stopPropagation(); toggleWishlist(product); }}
-        className={`absolute top-14 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all ${wishlist.some(p => p.id === product.id) ? 'bg-rose-500 text-white shadow-[0_0_15px_rgba(244,63,94,0.6)] border border-rose-400/30' : 'bg-black/40 backdrop-blur-md text-zinc-400 hover:text-rose-400 border border-white/10'}`}
-        title={wishlist.some(p => p.id === product.id) ? "Remove from Wishlist" : "Add to Wishlist"}
-      >
-        <Heart size={14} className={wishlist.some(p => p.id === product.id) ? "fill-current" : ""} />
-      </button>
-
-      {product.stock <= 0 && (
-        <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20 backdrop-blur-[2px]">
-          <div className="border-2 border-white/20 px-6 py-2 bg-black/40 rotate-[-12deg]">
-            <span className="text-white text-xs font-black uppercase tracking-[0.3em]">Sold_Out</span>
-          </div>
-        </div>
-      )}
-
-      {/* Desktop hover actions overlay */}
-      <div 
-        className="absolute inset-0 bg-[#001133]/60 opacity-0 group-hover:opacity-100 transition-all duration-300 md:flex hidden items-center justify-center backdrop-blur-sm"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (product.stock <= 0) return;
-          const defaultSize = product.sizes?.[0] || 'M';
-          const defaultColor = product.colors?.[0];
-          addToCart(product, defaultSize, defaultColor, 1, true);
-        }}
-      >
-        <div className="flex flex-row gap-2 w-full px-2.5 justify-center items-center">
-          <button 
-            className={`flex-1 bg-gradient-to-r from-[#0055ff] to-[#0088ff] text-white py-2.5 px-2 text-[9px] font-black uppercase tracking-wider rounded-xl shadow-[0_4px_12px_rgba(0,150,255,0.4)] border border-[#80c0ff] hover:scale-105 active:scale-95 transition-all text-center flex items-center justify-center gap-1.5 ${product.stock <= 0 ? 'opacity-20 grayscale cursor-not-allowed' : ''}`}
-            onClick={(e) => {
-              if (product.stock <= 0) return;
-              e.stopPropagation();
-              const defaultSize = product.sizes?.[0] || 'M';
-              const defaultColor = product.colors?.[0];
-              addToCart(product, defaultSize, defaultColor, 1, false, true);
-            }}
-            title="Adds one item with default options to your cart"
-          >
-            <ShoppingBag size={11} className="flex-shrink-0" />
-            <span className="truncate">{product.stock <= 0 ? 'Sold Out' : 'Buy'}</span>
-          </button>
-          
-          <button 
-            className="flex-1 bg-white/10 backdrop-blur-md text-white py-2.5 px-2 text-[9px] font-black uppercase tracking-wider rounded-xl border border-white/20 hover:bg-white/20 hover:scale-105 active:scale-95 transition-all text-center flex items-center justify-center gap-1.5"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSelectedSize('');
-              setQuickViewProduct(product);
-            }}
-          >
-            <Eye size={11} className="flex-shrink-0" />
-            <span className="truncate font-black">View</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const Navbar: React.FC<{ 
-  cartCount: number; 
-  setView: (v: ViewState) => void;
-  toggleCart: () => void;
-  toggleSearch: () => void;
-  currentView: ViewState;
-  onNavigate: (filter: string, scroll?: boolean) => void;
-  activeFilter: string;
-  socialSettings?: SocialSettings;
-  isBannerEnabled?: boolean;
-  cartBounce?: boolean;
-  customerInfo?: { name: string, email: string };
-  onLogoutCustomer?: () => void;
-}> = ({ cartCount, setView, toggleCart, toggleSearch, currentView, onNavigate, activeFilter, socialSettings: propSocialSettings, isBannerEnabled: propIsBannerEnabled, cartBounce, customerInfo, onLogoutCustomer }) => {
-  const hookSettings = useStoreSettings();
-  const socialSettings = propSocialSettings || hookSettings.socialSettings;
-  const isBannerEnabled = propIsBannerEnabled !== undefined ? propIsBannerEnabled : (socialSettings.announcementBanner?.enabled ?? false);
-  const [clickCount, setClickCount] = useState(0);
-  
-  const handleSecretClick = () => {
-    const newCount = clickCount + 1;
-    setClickCount(newCount);
-    if (newCount === 5) {
-      setView(ViewState.ADMIN_LOGIN);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      setClickCount(0);
-    }
-    setTimeout(() => setClickCount(0), 2000);
-  };
-
-  return (
-    <nav 
-        className={`fixed w-full z-50 backdrop-blur-md border-b border-zinc-800 transition-all ${isBannerEnabled && currentView === ViewState.STORE ? 'top-7' : 'top-0'} ${!socialSettings.appearance?.headerColor ? 'bg-black/80' : ''}`}
-        style={{ ...(socialSettings.appearance?.headerColor ? { backgroundColor: socialSettings.appearance.headerColor + 'CC' } : {}) } as React.CSSProperties}
-    >
-      <div className="max-w-7xl mx-auto px-6 h-20 flex items-center justify-between">
-        <div className="flex items-center gap-1">
-          <button 
-            onClick={() => onNavigate('ALL', false)}
-            className="text-2xl font-black heading-font tracking-tighter hover:opacity-80 transition-opacity uppercase flex flex-row items-center gap-2"
-          >
-            {(socialSettings.appearance?.siteLogoUrl || '/logo.jpg') ? (
-                <img 
-                  loading="lazy"
-                  src={socialSettings.appearance?.siteLogoUrl || '/logo.jpg'} 
-                  alt="Logo" 
-                  style={{ 
-                    height: socialSettings.appearance?.siteLogoHeight ? `${socialSettings.appearance.siteLogoHeight}px` : '56px',
-                    width: socialSettings.appearance?.siteLogoWidth ? `${socialSettings.appearance.siteLogoWidth}px` : 'auto'
-                  }}
-                  className="object-contain" 
-                />
-            ) : null}
-          </button>
-          <span onClick={handleSecretClick} className="text-[#0055ff] text-2xl font-black heading-font cursor-default select-none">.</span>
-        </div>
-        
-        <div className="hidden md:flex items-center gap-8 text-xs font-bold tracking-widest relative group">
-          <div className="relative group/shop py-6">
-            <button 
-              onClick={() => onNavigate('ALL', false)} 
-              className={`hover:text-[#0055ff] transition-colors flex items-center gap-2 ${currentView === ViewState.STORE && activeFilter === 'ALL' ? 'text-[#0055ff]' : 'text-zinc-400'}`}
-            >
-              Shop
-              <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="transition-transform group-hover/shop:rotate-180"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            
-            {/* Mega Menu Dropdown */}
-            <div className="absolute top-[100%] left-1/2 -translate-x-1/2 w-screen max-w-4xl bg-black/95 backdrop-blur-xl border border-zinc-800 shadow-2xl opacity-0 invisible group-hover/shop:opacity-100 group-hover/shop:visible transition-all duration-300 transform origin-top-center scale-95 group-hover/shop:scale-100 z-50 p-8 grid grid-cols-4 gap-8">
-              <div className="space-y-4">
-                <h4 className="text-[#0055ff] font-black text-[10px] tracking-widest border-b border-zinc-800 pb-2">CATEGORIES</h4>
-                <ul className="space-y-3">
-                  <li><button onClick={() => onNavigate('T-Shirts', true)} className="text-zinc-400 hover:text-white transition-colors">T-Shirts</button></li>
-                  <li><button onClick={() => onNavigate('Hoodies', true)} className="text-zinc-400 hover:text-white transition-colors">Hoodies</button></li>
-                  <li><button onClick={() => onNavigate('Sweaters', true)} className="text-zinc-400 hover:text-white transition-colors">Sweaters</button></li>
-                  <li><button onClick={() => onNavigate('Accessories', true)} className="text-zinc-400 hover:text-white transition-colors">Accessories</button></li>
-                </ul>
-              </div>
-              <div className="space-y-4">
-                <h4 className="text-[#0055ff] font-black text-[10px] tracking-widest border-b border-zinc-800 pb-2">COLLECTIONS</h4>
-                <ul className="space-y-3">
-                  <li><button onClick={() => onNavigate('NEW_ARRIVALS', true)} className="text-zinc-400 hover:text-white transition-colors">New Arrivals</button></li>
-                  <li><button onClick={() => onNavigate('BEST_SELLERS', true)} className="text-zinc-400 hover:text-white transition-colors">Best Sellers</button></li>
-                  <li><button onClick={() => onNavigate('LIMITED_EDITION', true)} className="text-zinc-400 hover:text-white transition-colors">Limited Edition</button></li>
-                  <li><button onClick={() => onNavigate('ESSENTIALS', true)} className="text-zinc-400 hover:text-white transition-colors">Essentials</button></li>
-                </ul>
-              </div>
-              <div className="space-y-4">
-                <h4 className="text-[#0055ff] font-black text-[10px] tracking-widest border-b border-zinc-800 pb-2">EXPERIENCE</h4>
-                <ul className="space-y-3">
-                  <li><button onClick={() => onNavigate('LOOKBOOK', true)} className="text-zinc-400 hover:text-white transition-colors">Digital Lookbook</button></li>
-                </ul>
-              </div>
-              <div className="col-span-1 relative aspect-video bg-zinc-900 border border-zinc-800 flex flex-col justify-end p-6 cursor-pointer group/promo overflow-hidden" onClick={() => onNavigate('NEW_ARRIVALS', true)}>
-                <img loading="lazy" src="https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fm=webp&fit=crop&q=80&w=800" className="absolute inset-0 w-full h-full object-cover opacity-50 group-hover/promo:scale-105 transition-transform duration-700" alt="Promo" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black via-black/50 to-transparent"></div>
-                <div className="relative z-10">
-                  <span className="text-[10px] bg-[#0055ff] text-white px-2 py-1 font-black mb-2 inline-block">SS/26 DROPS</span>
-                  <h3 className="text-3xl font-black heading-font italic text-white uppercase leading-none">Cyberpunk<br/>Core</h3>
-                  <p className="text-zinc-400 text-xs mt-2 normal-case">Explore the new collection.</p>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {customerInfo?.email ? (
-            <div className="relative group/dash">
-              <button 
-                className="hover:text-[#0055ff] transition-colors text-zinc-400"
-              >
-                {customerInfo.name.split(' ')[0]}
-              </button>
-              <div className="absolute top-[100%] left-0 w-32 bg-black border border-zinc-800 opacity-0 invisible group-hover/dash:opacity-100 group-hover/dash:visible transition-all z-50 mt-4">
-                <button onClick={() => setView?.(ViewState.CUSTOMER_PROFILE)} className="w-full text-left p-3 text-[10px] font-black uppercase text-white hover:bg-zinc-900 transition-colors">
-                  Profile
-                </button>
-                <button onClick={onLogoutCustomer} className="w-full text-left p-3 text-[10px] font-black uppercase text-rose-500 hover:bg-zinc-900 transition-colors">
-                  Logout
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button 
-              onClick={() => setView(ViewState.CUSTOMER_LOGIN)} 
-              className="hover:text-[#0055ff] transition-colors text-zinc-400"
-            >
-              Dashboard
-            </button>
-          )}
-        </div>
-
-        <div className="flex items-center gap-6">
-          <div className="hidden lg:flex items-center gap-3 border-r border-zinc-800 pr-6 mr-2">
-            {socialSettings.visibility?.facebook && (
-              <a href={socialSettings.facebook} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors">
-                <Facebook size={16} />
-              </a>
-            )}
-            {socialSettings.visibility?.instagram && (
-              <a href={socialSettings.instagram} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors">
-                <Instagram size={16} />
-              </a>
-            )}
-            {socialSettings.visibility?.linkedin && (
-              <a href={socialSettings.linkedin} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors">
-                <Linkedin size={16} />
-              </a>
-            )}
-            {socialSettings.visibility?.x && (
-              <a href={socialSettings.x} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors">
-                <Twitter size={16} />
-              </a>
-            )}
-            {socialSettings.visibility?.behance && socialSettings.behance && (
-              <a href={socialSettings.behance} target="_blank" rel="noopener noreferrer" className="text-zinc-500 hover:text-white transition-colors">
-                <BehanceIcon size={16} />
-              </a>
-            )}
-          </div>
-          
-          <button onClick={toggleSearch} className="text-zinc-400 hover:text-white transition-colors p-2 hidden md:block" title="Search">
-            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-            </svg>
-          </button>
-          
-          {customerInfo?.email ? (
-            <div className="relative group/account hidden md:block">
-              <button className="flex items-center gap-2 p-2 transition-colors text-zinc-400 hover:text-white" title="Account">
-                <span className="text-[10px] uppercase font-black tracking-widest">{customerInfo.name.split(' ')[0]}</span>
-                <svg xmlns="http://www.w3.org/2000/svg" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-              </button>
-              <div className="absolute top-[100%] right-0 w-48 bg-black border border-zinc-800 opacity-0 invisible group-hover/account:opacity-100 group-hover/account:visible transition-all z-50">
-                <div className="p-4 border-b border-zinc-800">
-                  <div className="text-[10px] font-black">{customerInfo.name}</div>
-                  <div className="text-[9px] text-zinc-500 truncate">{customerInfo.email}</div>
-                </div>
-                <button onClick={() => setView?.(ViewState.CUSTOMER_PROFILE)} className="w-full text-left p-4 text-[10px] font-black uppercase text-white hover:bg-zinc-900 transition-colors border-b border-zinc-800">
-                  My Orders & Profile
-                </button>
-                <button onClick={onLogoutCustomer} className="w-full text-left p-4 text-[10px] font-black uppercase text-rose-500 hover:bg-zinc-900 transition-colors">
-                  Disconnect
-                </button>
-              </div>
-            </div>
-          ) : (
-            <button 
-              onClick={() => setView(ViewState.CUSTOMER_LOGIN)} 
-              className={`p-2 transition-colors hidden md:block ${currentView === ViewState.CUSTOMER_LOGIN ? 'text-[#0055ff]' : 'text-zinc-400 hover:text-white'}`}
-              title="Account"
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-              </svg>
-            </button>
-          )}
-
-          <button onClick={() => setView(ViewState.WISHLIST)} className={`p-2 transition-colors hidden md:block ${currentView === ViewState.WISHLIST ? 'text-[#0055ff]' : 'text-zinc-400 hover:text-white'}`} title="Wishlist">
-            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
-            </svg>
-          </button>
-
-          <button onClick={() => setView(ViewState.TRACK_ORDER)} className={`p-2 transition-colors hidden md:block ${currentView === ViewState.TRACK_ORDER ? 'text-[#0055ff]' : 'text-zinc-400 hover:text-white'}`} title="Track Order">
-            <svg xmlns="http://www.w3.org/2000/svg" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-          </button>
-
-          <button onClick={toggleCart} className={`relative group p-2 transition-transform duration-300 ${cartBounce ? 'scale-125' : 'scale-100'}`}>
-            <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6 group-hover:text-[#0055ff] transition-colors" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
-            </svg>
-            {cartCount > 0 && (
-              <span className="absolute -top-1 -right-1 bg-[#0055ff] text-white text-[10px] w-5 h-5 flex items-center justify-center rounded-none font-bold">
-                {cartCount}
-              </span>
-            )}
-          </button>
-        </div>
-      </div>
-    </nav>
-  );
-};
-
-const Footer: React.FC<{ 
-  onSupportNavigate: (topic: string) => void;
-  onAdminNavigate: () => void;
-  showToast: (message: string) => void;
-  socialSettings?: SocialSettings;
-  isLiveEditMode?: boolean;
-  selectedLiveElement?: 'banner' | 'heroTitle' | 'heroSubtitle' | 'heroImage' | 'aboutText' | null;
-  setSelectedLiveElement?: React.Dispatch<React.SetStateAction<'banner' | 'heroTitle' | 'heroSubtitle' | 'heroImage' | 'aboutText' | null>>;
-}> = ({ onSupportNavigate, onAdminNavigate, showToast, socialSettings: propSocialSettings, isLiveEditMode: propIsLiveEditMode, selectedLiveElement: propSelectedLiveElement, setSelectedLiveElement: propSetSelectedLiveElement }) => {
-  const hookSettings = useStoreSettings();
-  const socialSettings = propSocialSettings || hookSettings.socialSettings;
-  const isLiveEditMode = propIsLiveEditMode !== undefined ? propIsLiveEditMode : hookSettings.isLiveEditMode;
-  const selectedLiveElement = propSelectedLiveElement !== undefined ? propSelectedLiveElement : hookSettings.selectedLiveElement;
-  const setSelectedLiveElement = propSetSelectedLiveElement || hookSettings.setSelectedLiveElement;
-  return (
-    <footer 
-        id="app-footer"
-        className={`border-t border-zinc-800 py-12 px-4 sm:py-16 sm:px-6 mt-20 flex flex-col ${!socialSettings.appearance?.footerColor ? 'bg-zinc-950' : ''}`}
-        style={{ ...(socialSettings.appearance?.footerColor ? { backgroundColor: socialSettings.appearance.footerColor } : {}) } as React.CSSProperties}
-    >
-      <div className="max-w-7xl mx-auto w-full">
-        
-        <div id="footer-links-grid" className="flex flex-col sm:flex-row justify-between items-center sm:items-start w-full max-w-md sm:max-w-7xl mx-auto gap-8 sm:gap-10 md:gap-12 lg:gap-16 pt-6 pb-4">
-        <div className="flex-[2] space-y-6 w-full">
-          <div className="flex flex-col items-center justify-center text-center sm:items-start sm:text-left w-full space-y-6">
-            <h3 className="text-3xl font-black heading-font italic uppercase">STREET THREADX.</h3>
-            <div 
-              onClick={() => {
-                if (isLiveEditMode && setSelectedLiveElement) {
-                  setSelectedLiveElement('aboutText');
-                }
-              }}
-              className={`relative group/live transition-all ${
-                isLiveEditMode 
-                  ? `cursor-pointer ring-2 ${selectedLiveElement === 'aboutText' ? 'ring-[#0055ff] bg-zinc-900/60' : 'ring-transparent hover:ring-[#0055ff]/50 bg-black/10 hover:bg-black/30'} p-4 -ml-4 rounded-sm` 
-                  : ''
-              }`}
-            >
-              {isLiveEditMode && (
-                <span className="absolute top-1 left-2 text-[8px] uppercase tracking-wider bg-[#0055ff] text-white px-1 font-mono font-bold z-20">Edit About Text</span>
-              )}
-              <p className="text-zinc-500 max-w-sm" style={{ color: socialSettings.siteContent?.aboutTextColor || undefined }}>
-                {socialSettings.siteContent?.aboutText || "Premium streetwear engineered for the modern nomad. Quality materials, minimalist design, maximum impact."}
-              </p>
-            </div>
-            <div className="flex gap-4">
-              {socialSettings.visibility?.facebook && (
-                <a href={socialSettings.facebook} target="_blank" rel="noopener noreferrer" aria-label="Visit our Facebook page" className="w-10 h-10 rounded-none border border-zinc-700 flex items-center justify-center cursor-pointer hover:bg-[#0055ff] hover:border-[#0055ff] transition-all">
-                  <Facebook size={18} />
-                </a>
-              )}
-              {socialSettings.visibility?.instagram && (
-                <a href={socialSettings.instagram} target="_blank" rel="noopener noreferrer" aria-label="Visit our Instagram profile" className="w-10 h-10 rounded-none border border-zinc-700 flex items-center justify-center cursor-pointer hover:bg-[#0055ff] hover:border-[#0055ff] transition-all">
-                  <Instagram size={18} />
-                </a>
-              )}
-              {socialSettings.visibility?.linkedin && (
-                <a href={socialSettings.linkedin} target="_blank" rel="noopener noreferrer" aria-label="Visit our LinkedIn profile" className="w-10 h-10 rounded-none border border-zinc-700 flex items-center justify-center cursor-pointer hover:bg-[#0055ff] hover:border-[#0055ff] transition-all">
-                  <Linkedin size={18} />
-                </a>
-              )}
-              {socialSettings.visibility?.x && (
-                <a href={socialSettings.x} target="_blank" rel="noopener noreferrer" aria-label="Visit our X profile" className="w-10 h-10 rounded-none border border-zinc-700 flex items-center justify-center cursor-pointer hover:bg-[#0055ff] hover:border-[#0055ff] transition-all">
-                  <Twitter size={18} />
-                </a>
-              )}
-              {socialSettings.visibility?.behance && socialSettings.behance && (
-                <a href={socialSettings.behance} target="_blank" rel="noopener noreferrer" aria-label="Visit our Behance portfolio" className="w-10 h-10 rounded-none border border-zinc-700 flex items-center justify-center cursor-pointer hover:bg-[#0055ff] hover:border-[#0055ff] transition-all">
-                  <BehanceIcon size={18} />
-                </a>
-              )}
-            </div>
-            
-            <div className="pt-6 mt-8 border-t border-zinc-900/50 w-full flex flex-col items-center justify-center sm:items-start sm:justify-start">
-              <div className="flex items-center gap-3 mb-4">
-                <Share2 size={14} className="text-[#0055ff]" />
-                <h4 className="text-[10px] font-black uppercase tracking-[0.3em] text-zinc-400">Share_the_Brand</h4>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button 
-                  onClick={() => window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(window.location.href)}`, '_blank')} 
-                  className="w-10 h-10 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-[#1877F2] hover:border-[#1877F2] transition-all"
-                  title="Share on Facebook"
-                  aria-label="Share this brand on Facebook"
-                >
-                  <Facebook size={16} />
-                </button>
-                <button 
-                  onClick={() => window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(window.location.href)}&text=${encodeURIComponent('Check out this awesome streetwear!')}`, '_blank')} 
-                  className="w-10 h-10 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-black hover:border-black transition-all"
-                  title="Share on X"
-                  aria-label="Share this brand on X"
-                >
-                  <Twitter size={16} />
-                </button>
-                <button 
-                  onClick={() => window.open(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(window.location.href)}`, '_blank')} 
-                  className="w-10 h-10 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-[#0A66C2] hover:border-[#0A66C2] transition-all"
-                  title="Share on LinkedIn"
-                  aria-label="Share this brand on LinkedIn"
-                >
-                  <Linkedin size={16} />
-                </button>
-                <button 
-                  onClick={() => {
-                    navigator.clipboard.writeText(window.location.href);
-                    showToast('Store link copied to clipboard!');
-                  }} 
-                  className="w-10 h-10 border border-zinc-800 flex items-center justify-center text-zinc-400 hover:text-white hover:bg-zinc-700 transition-all focus:ring-1 focus:ring-[#0055ff] outline-none"
-                  title="Copy Store Link"
-                  aria-label="Copy store link to clipboard"
-                >
-                  <Link size={16} />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div className="flex-1 w-full space-y-4 pt-8 border-t border-zinc-900/60 sm:border-t-0 sm:pt-0">
-          <div className="flex flex-col items-center justify-center text-center sm:items-start sm:text-left w-full space-y-4">
-            <h4 className="text-xs font-bold tracking-widest text-[#0055ff]">Support</h4>
-            <ul className="text-sm text-zinc-500 space-y-2 uppercase w-full">
-              {['Shipping', 'Returns', 'Sizing', 'Contact'].map(topic => (
-                <li 
-                  key={topic} 
-                  onClick={() => onSupportNavigate(topic)} 
-                  className="hover:text-white cursor-pointer transition-colors"
-                  aria-label={`Navigate to ${topic} support page`}
-                >
-                  {topic}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-        <div className="flex-1 w-full space-y-4 pt-8 border-t border-zinc-900/60 sm:border-t-0 sm:pt-0">
-          <div className="flex flex-col items-center justify-center text-center sm:items-start sm:text-left w-full space-y-4">
-            <h4 className="text-xs font-bold tracking-widest text-[#0055ff]">Socials</h4>
-            <div className="flex gap-4 items-center mt-2">
-              <a href="#" className="text-zinc-500 hover:text-[#0055ff] transition-colors" aria-label="Visit our TikTok page">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                  <path d="M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 2.22-1.15 4.39-2.9 5.75-1.74 1.34-4.14 1.83-6.31 1.25-2.26-.6-4.04-2.28-4.75-4.48-.73-2.22-.19-4.82 1.35-6.61 1.6-1.85 4.2-2.73 6.55-2.25.01 1.4.01 2.79 0 4.19-1.37-.36-2.97-.04-3.95 1.05-.98 1.09-1.07 2.82-.24 4.01.83 1.19 2.5 1.59 3.86 1.01 1.1-.47 1.77-1.66 1.77-2.88V.02z"/>
-                </svg>
-              </a>
-              <a href="#" className="text-zinc-500 hover:text-[#0055ff] transition-colors" aria-label="Visit our YouTube channel">
-                <Youtube size={18} />
-              </a>
-              <a href="#" className="text-zinc-500 hover:text-[#0055ff] transition-colors" aria-label="Join our Discord server">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
-                  <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/>
-                </svg>
-              </a>
-            </div>
-          </div>
-        </div>
-        <div className="flex-1 w-full space-y-4 pt-8 border-t border-zinc-900/60 sm:border-t-0 sm:pt-0">
-          <div className="flex flex-col items-center justify-center text-center sm:items-start sm:text-left w-full space-y-4">
-            <h4 className="text-xs font-bold tracking-widest text-[#0055ff]">Staff</h4>
-            <p className="text-xs text-zinc-500 uppercase tracking-tighter">Authorized access only.</p>
-            <button 
-              onClick={onAdminNavigate}
-              className="bg-zinc-900 border border-zinc-800 text-[10px] font-black uppercase px-6 py-3 tracking-[0.3em] hover:bg-white hover:text-black transition-all"
-              aria-label="Navigate to system administration panel"
-            >
-              System Admin
-            </button>
-          </div>
-        </div>
-        <div className="flex-[2] w-full pt-8 border-t border-zinc-900/60 sm:border-t-0 sm:pt-0">
-          <NewsletterSubscription compact={true} />
-        </div>
-      </div>
-      </div>
-    </footer>
-  );
-};
-
-const StockProgressBar: React.FC<{ stock: number, maxCapacity?: number }> = ({ stock, maxCapacity = 50 }) => {
-  if (stock <= 0) return null;
-  const percentage = Math.min(100, (stock / maxCapacity) * 100);
-  const colorClass = stock < 5 ? 'bg-rose-500' : stock < 15 ? 'bg-amber-500' : 'bg-[#0055ff]';
-  return (
-    <div className="mt-2 space-y-1 block w-full px-2 pb-1">
-      <div className="w-full h-1 bg-white/10 rounded-full overflow-hidden flex">
-        <div 
-          className={`h-full rounded-full transition-all duration-500 ${colorClass}`} 
-          style={{ width: `${percentage}%` }}
-        />
-      </div>
-    </div>
-  );
-};
-
-interface TiltCardProps extends React.ComponentProps<typeof motion.div> {
-  children: React.ReactNode;
-}
-
-const TiltCard: React.FC<TiltCardProps> = ({ children, className, style, ...props }) => {
-  const x = useMotionValue(0);
-  const y = useMotionValue(0);
-
-  // rotation limits: max 8 degrees for a subtle, professional feel
-  const rotateX = useTransform(y, [-0.5, 0.5], [8, -8]);
-  const rotateY = useTransform(x, [-0.5, 0.5], [-8, 8]);
-
-  const springConfig = { damping: 25, stiffness: 200, mass: 0.5 };
-  const rotateXSpring = useSpring(rotateX, springConfig);
-  const rotateYSpring = useSpring(rotateY, springConfig);
-
-  // glare/shine mapping
-  const glareX = useTransform(x, [-0.5, 0.5], ['0%', '100%']);
-  const glareY = useTransform(y, [-0.5, 0.5], ['0%', '100%']);
-  // when mouse is in the center/not hovering, opacity is 0. when moving, it builds up to 0.12 opacity
-  const glareOpacity = useSpring(
-    useTransform(x, (val) => (val === 0 ? 0 : 0.12)),
-    springConfig
-  );
-
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    const rect = el.getBoundingClientRect();
-    const width = rect.width;
-    const height = rect.height;
-    
-    const relativeX = (e.clientX - rect.left) / width - 0.5;
-    const relativeY = (e.clientY - rect.top) / height - 0.5;
-
-    x.set(relativeX);
-    y.set(relativeY);
-  };
-
-  const handleMouseLeave = () => {
-    x.set(0);
-    y.set(0);
-  };
-
-  return (
-    <motion.div
-      {...props}
-      style={{
-        ...style,
-        rotateX: rotateXSpring,
-        rotateY: rotateYSpring,
-        transformStyle: 'preserve-3d',
-        perspective: '1000px',
-      }}
-      onMouseMove={handleMouseMove}
-      onMouseLeave={(e) => {
-        handleMouseLeave();
-        if (props.onMouseLeave) props.onMouseLeave(e);
-      }}
-      className={`${className || ''} relative`}
-    >
-      {/* Glare effect overlay */}
-      <motion.div
-        style={{
-          background: `radial-gradient(circle at var(--glare-x, 50%) var(--glare-y, 50%), rgba(255, 255, 255, 0.15) 0%, transparent 65%)`,
-          '--glare-x': glareX,
-          '--glare-y': glareY,
-          opacity: glareOpacity,
-        } as any}
-        className="absolute inset-0 pointer-events-none z-30 rounded-[2rem]"
-      />
-      {/* 3D layer lift container */}
-      <div style={{ transform: 'translateZ(10px)', transformStyle: 'preserve-3d' }} className="w-full h-full flex flex-col">
-        {children}
-      </div>
-    </motion.div>
-  );
-};
+// --- Progress Bars and Motion Cards moved to components/ ---
 
 // --- Main App ---
 
 export default function App() {
   return (
-    <StoreSettingsProvider>
-      <AppContent />
-    </StoreSettingsProvider>
+    <ThemeProvider>
+      <StoreSettingsProvider>
+        <AppContent />
+      </StoreSettingsProvider>
+    </ThemeProvider>
   );
 }
 
 function AppContent() {
+  const { isDark } = useTheme();
   const [currentView, setCurrentView] = useState<ViewState>(ViewState.STORE);
   const [previewOrder, setPreviewOrder] = useState<Order | null>(null);
   const [previewOrderBackView, setPreviewOrderBackView] = useState<ViewState>(ViewState.STORE);
@@ -824,6 +108,7 @@ function AppContent() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [quickTrackRequest, setQuickTrackRequest] = useState<{ id: string; seq: number } | null>(null);
   
   const [socialReferrals, setSocialReferrals] = useState<SocialReferral[]>([
     { platform: 'Instagram', visits: 1240, conversions: 45, revenue: 125000 },
@@ -838,7 +123,61 @@ function AppContent() {
   const [cartBounce, setCartBounce] = useState(false);
   const [showRotateCue, setShowRotateCue] = useState(true);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isNavbarDrawerOpen, setIsNavbarDrawerOpen] = useState(false);
+  const [isNewsletterPopupOpen, setIsNewsletterPopupOpen] = useState(false);
   const [heroImageIndex, setHeroImageIndex] = useState(0);
+
+  const lookbookVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoSrc, setVideoSrc] = useState<string>(socialSettings?.lookbookVideoUrl || "https://assets.mixkit.co/videos/preview/mixkit-fashion-model-posing-in-streetwear-outfit-39744-large.mp4");
+  const [videoErrorCount, setVideoErrorCount] = useState(0);
+  const [videoLoadError, setVideoLoadError] = useState(false);
+
+  const fallbackVideos = useMemo(() => [
+    "https://vjs.zencdn.net/v/oceans.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/SubaruOutbackOnStreetAndDirt.mp4"
+  ], []);
+
+  useEffect(() => {
+    setVideoSrc(socialSettings?.lookbookVideoUrl || "https://assets.mixkit.co/videos/preview/mixkit-fashion-model-posing-in-streetwear-outfit-39744-large.mp4");
+    setVideoErrorCount(0);
+    setVideoLoadError(false);
+  }, [socialSettings?.lookbookVideoUrl]);
+
+  useEffect(() => {
+    const video = lookbookVideoRef.current;
+    if (!video) return;
+
+    video.muted = true;
+    video.playsInline = true;
+
+    const playVideo = () => {
+      video.play().catch(() => {
+        // Autoplay force play failed
+      });
+    };
+
+    // Try playing immediately
+    playVideo();
+
+    // Event listener for user interaction to resume if blocked by browser policies
+    const handleInteraction = () => {
+      if (video.paused) {
+        playVideo();
+      }
+      document.removeEventListener('click', handleInteraction);
+      document.removeEventListener('touchstart', handleInteraction);
+    };
+
+    document.addEventListener('click', handleInteraction);
+    document.addEventListener('touchstart', handleInteraction);
+
+    return () => {
+      document.removeEventListener('click', handleInteraction);
+      document.removeEventListener('touchstart', handleInteraction);
+    };
+  }, [videoSrc]);
 
   // Auto-hide rotate cue
   useEffect(() => {
@@ -953,6 +292,18 @@ function AppContent() {
   const [compareList, setCompareList] = useState<Product[]>([]);
   const [isCompareOpen, setIsCompareOpen] = useState(false);
   const [isSizeGuideOpen, setIsSizeGuideOpen] = useState(false);
+  const [userPriceAlerts, setUserPriceAlerts] = useState<PriceAlert[]>([]);
+  const [priceAlertModalProduct, setPriceAlertModalProduct] = useState<Product | null>(null);
+  const [userRestockAlerts, setUserRestockAlerts] = useState<RestockAlert[]>([]);
+  const [restockModalContext, setRestockModalContext] = useState<{ product: Product; size?: string; color?: string } | null>(null);
+  const [guestRestockEmail, setGuestRestockEmail] = useState<string>(() => {
+    try {
+      return localStorage.getItem('restock_alert_email') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [firebaseAuthUser, setFirebaseAuthUser] = useState<{ uid: string; email: string | null; isAnonymous: boolean } | null>(null);
 
   useEffect(() => {
     try {
@@ -1084,7 +435,7 @@ function AppContent() {
   };
   
   // Dynamically update document <title> and meta tags based on current view, product, or category
-  useDocumentMetadata(selectedProduct || quickViewProduct, shopFilter, currentView, socialSettings);
+  useDocumentMetadata(selectedProduct || quickViewProduct, shopFilter, currentView, socialSettings, products);
   
   const getColorHex = (colorName: string) => {
     const name = colorName.toLowerCase();
@@ -1152,7 +503,7 @@ function AppContent() {
 
   // Chat State
   const [chatSessions, setChatSessions] = useState<ChatSession[]>([]);
-  const [isChatOpen, setIsChatOpen] = useState(true);
+  const [isChatOpen, setIsChatOpen] = useState(false);
   const [activeChatEmail, setActiveChatEmail] = useState<string>('');
   const [isAiTyping, setIsAiTyping] = useState(false);
   const aiResponseTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -1290,6 +641,7 @@ function AppContent() {
       // If we're not signed in, we try anonymous sign-in here to ensure
       // guest interactions (like chat) have a valid UID for security rules.
       // However, we catch the error if the developer hasn't enabled Anonymous Auth in the console.
+      setFirebaseAuthUser(user ? { uid: user.uid, email: user.email, isAnonymous: user.isAnonymous } : null);
       if (!user) {
         // We rely on chatService's ensureAuth instead of calling it here repeatedly
         console.log("No authenticated user yet.");
@@ -1299,6 +651,27 @@ function AppContent() {
     });
     return () => unsubscribe();
   }, []);
+
+  const loggedInCustomerEmail = customerInfo.email || (!firebaseAuthUser?.isAnonymous ? firebaseAuthUser?.email : '') || '';
+  const activeRestockEmail = loggedInCustomerEmail || guestRestockEmail || '';
+
+  useEffect(() => {
+    if (!loggedInCustomerEmail) {
+      setUserPriceAlerts([]);
+      return;
+    }
+    const unsubscribe = priceAlertService.subscribeToUserPriceAlerts(loggedInCustomerEmail, setUserPriceAlerts);
+    return () => unsubscribe();
+  }, [loggedInCustomerEmail]);
+
+  useEffect(() => {
+    if (!activeRestockEmail) {
+      setUserRestockAlerts([]);
+      return;
+    }
+    const unsubscribe = restockAlertService.subscribeToUserRestockAlerts(activeRestockEmail, setUserRestockAlerts);
+    return () => unsubscribe();
+  }, [activeRestockEmail]);
 
   // Sync messages and presence for the active session (Customer Side)
   const [sessionInitialized, setSessionInitialized] = useState<string | null>(null);
@@ -1519,10 +892,8 @@ function AppContent() {
           const aiResponse = await generateChatAgentResponse(currentText, leanProducts, activeUserContext, cart, currentImage);
           await handleSendMessage(aiResponse, undefined, true, currentIdentity, currentSessionId);
         } catch (error: any) {
-          console.error("CORE_AI_ERROR:", error);
-          if (error?.message?.includes('429') || error?.status === 429) {
-             await handleSendMessage("I am currently experiencing higher than normal link traffic. Support is still operational, please standby.", undefined, true, currentIdentity, currentSessionId);
-          }
+          console.warn("CORE_AI_NOTICE:", error);
+          await handleSendMessage("Thanks for reaching out! Our streetwear stylists are on deck. Feel free to ask about our sizing, limited-edition drops, or order tracking.", undefined, true, currentIdentity, currentSessionId);
         } finally {
           setIsAiTyping(false);
           aiResponseTimeoutRef.current = null;
@@ -1579,7 +950,7 @@ function AppContent() {
   const [newReviewRating, setNewReviewRating] = useState(5);
   const [newReviewComment, setNewReviewComment] = useState('');
   const [isSubmittingReview, setIsSubmittingReview] = useState(false);
-  const [reviewSortType, setReviewSortType] = useState<'Recent' | 'Highest'>('Recent');
+  const [reviewSortType, setReviewSortType] = useState<'Recent' | 'Highest' | 'WithPhotos'>('Recent');
   const COMMENT_LIMIT = 500;
   const [expandedReviewImage, setExpandedReviewImage] = useState<string | null>(null);
 
@@ -1660,16 +1031,21 @@ function AppContent() {
 
   // Deep linking logic for shared products and order tracking
   useEffect(() => {
-    const hash = window.location.hash;
-    if (hash.startsWith('#product=')) {
-      const productId = hash.split('=')[1];
-      const product = products.find(p => p.id === productId);
-      if (product) {
-        setSelectedProduct(product);
+    const handleHash = () => {
+      const hash = window.location.hash;
+      if (hash.startsWith('#product=')) {
+        const productId = hash.split('=')[1];
+        const product = products.find(p => p.id === productId);
+        if (product) {
+          setSelectedProduct(product);
+        }
+      } else if (hash.startsWith('#track=') || hash.startsWith('#summary=')) {
+        setCurrentView(ViewState.TRACK_ORDER);
       }
-    } else if (hash.startsWith('#track=')) {
-      setCurrentView(ViewState.TRACK_ORDER);
-    }
+    };
+    handleHash();
+    window.addEventListener('hashchange', handleHash);
+    return () => window.removeEventListener('hashchange', handleHash);
   }, [products]);
 
   // Google Analytics Initialization & Pageview Tracking
@@ -1692,8 +1068,9 @@ function AppContent() {
     }, !!adminUser);
     
     const unsubscribeOrders = subscribeToOrders((updatedOrders) => {
-      setOrders(updatedOrders);
-    }, !!adminUser, customerInfo?.email);
+      const uniqueOrders = Array.from(new Map(updatedOrders.map((o) => [o.id, o])).values());
+      setOrders(uniqueOrders);
+    }, !!adminUser, loggedInCustomerEmail);
 
     const unsubscribeCustomers = subscribeToCustomers((updatedCustomers) => {
       setCustomers(updatedCustomers);
@@ -1709,7 +1086,21 @@ function AppContent() {
       unsubscribeCustomers();
       unsubscribeExpenses();
     };
-  }, [adminUser, customerInfo?.email]);
+  }, [adminUser, loggedInCustomerEmail]);
+
+  useOrderStatusNotifications({
+    customerEmail: loggedInCustomerEmail,
+    isEnabled: Boolean(loggedInCustomerEmail.trim()) && !adminUser,
+    isDark,
+    onTrackOrder: (orderId: string) => {
+      const cleanId = orderId.replace(/^#/, '').trim();
+      if (!cleanId) return;
+      setQuickTrackRequest((prev) => ({ id: cleanId, seq: (prev?.seq || 0) + 1 }));
+      window.location.hash = `track=${encodeURIComponent(cleanId)}`;
+      setCurrentView(ViewState.TRACK_ORDER);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+  });
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
     const { left, top, width, height } = e.currentTarget.getBoundingClientRect();
@@ -1918,6 +1309,139 @@ function AppContent() {
         }
       }, 1000);
     }, 600); // Simulate processing time for micro-interaction
+  };
+
+  const handleReorderItemsBatch = (items: OrderItem[], sourceLabel: string): boolean => {
+    if (!items || items.length === 0) {
+      showToast('No items found in this order to re-order.');
+      return false;
+    }
+
+    const queuedQuantities = new Map<string, number>();
+    cart.forEach((ci) => {
+      const key = `${ci.id}::${ci.selectedSize}::${ci.selectedColor || ''}`;
+      queuedQuantities.set(key, (queuedQuantities.get(key) || 0) + ci.quantity);
+    });
+
+    const additions: Array<{ product: Product; size: string; color?: string; quantity: number }> = [];
+    const skippedItems: string[] = [];
+    let cappedAnyQuantity = false;
+    let totalAddedUnits = 0;
+    let totalAddedValue = 0;
+
+    for (const orderItem of items) {
+      const product = products.find((p) => p.id === orderItem.productId);
+      if (!product || product.status === 'Draft') {
+        skippedItems.push(orderItem.name);
+        continue;
+      }
+
+      const desiredSize = orderItem.variant?.size || product.sizes?.[0] || 'M';
+      const desiredColor = orderItem.variant?.color || product.colors?.[0];
+
+      const variant = product.variants?.find(
+        (v) => v.size === desiredSize && (desiredColor ? v.color === desiredColor : true)
+      );
+      const maxStock = variant ? variant.stock : product.stock;
+
+      const cartKey = `${product.id}::${desiredSize}::${desiredColor || ''}`;
+      const alreadyInCartOrQueued = queuedQuantities.get(cartKey) || 0;
+      const remainingStock = Math.max(0, maxStock - alreadyInCartOrQueued);
+
+      if (remainingStock <= 0) {
+        skippedItems.push(`${orderItem.name}${desiredSize ? ` (${desiredSize})` : ''}`);
+        continue;
+      }
+
+      const desiredQty = Math.max(1, orderItem.quantity || 1);
+      const qtyToAdd = Math.min(desiredQty, remainingStock);
+      if (qtyToAdd < desiredQty) {
+        cappedAnyQuantity = true;
+      }
+
+      queuedQuantities.set(cartKey, alreadyInCartOrQueued + qtyToAdd);
+      additions.push({
+        product,
+        size: desiredSize,
+        color: desiredColor,
+        quantity: qtyToAdd,
+      });
+      totalAddedUnits += qtyToAdd;
+      totalAddedValue += product.price * qtyToAdd;
+    }
+
+    if (additions.length === 0) {
+      showToast(
+        skippedItems.length > 0
+          ? `Cannot re-order: ${skippedItems.slice(0, 3).join(', ')} currently out of stock or unavailable.`
+          : 'No purchasable items available to re-order.'
+      );
+      return false;
+    }
+
+    setCart((prev) => {
+      const next = [...prev];
+      for (const entry of additions) {
+        const idx = next.findIndex(
+          (ci) =>
+            ci.id === entry.product.id &&
+            ci.selectedSize === entry.size &&
+            ci.selectedColor === entry.color
+        );
+        if (idx >= 0) {
+          next[idx] = {
+            ...next[idx],
+            quantity: next[idx].quantity + entry.quantity,
+          };
+        } else {
+          next.push({
+            ...entry.product,
+            selectedSize: entry.size,
+            selectedColor: entry.color,
+            quantity: entry.quantity,
+          });
+        }
+      }
+      return next;
+    });
+
+    setCartBounce(true);
+    setTimeout(() => setCartBounce(false), 500);
+    setIsCartOpen(true);
+
+    ReactGA.event({
+      category: 'Ecommerce',
+      action: 'reorder_order',
+      label: sourceLabel,
+      value: totalAddedValue,
+    });
+
+    if (skippedItems.length > 0 || cappedAnyQuantity) {
+      const skippedSummary =
+        skippedItems.length > 0
+          ? ` Unavailable/sold out: ${skippedItems.slice(0, 2).join(', ')}${skippedItems.length > 2 ? ` +${skippedItems.length - 2} more` : ''}.`
+          : ' Quantities adjusted to live stock.';
+      showToast(
+        `Added ${totalAddedUnits} item${totalAddedUnits === 1 ? '' : 's'} from ${sourceLabel} to your cart.${skippedSummary}`
+      );
+    } else {
+      showToast(
+        `Added ${totalAddedUnits} item${totalAddedUnits === 1 ? '' : 's'} from ${sourceLabel} to your cart.`
+      );
+    }
+
+    return true;
+  };
+
+  const handleReorderOrder = (order: Order): boolean => {
+    return handleReorderItemsBatch(order.orderItems || [], `Order #${order.id}`);
+  };
+
+  const handleReorderItem = (item: OrderItem, orderId?: string): boolean => {
+    return handleReorderItemsBatch(
+      [item],
+      orderId ? `Order #${orderId}` : item.name
+    );
   };
 
   const removeFromCart = (id: string, size: string, color?: string) => {
@@ -2683,23 +2207,39 @@ function AppContent() {
     }, 600);
   };
 
-  const filteredReviews = useMemo(() => {
+  const approvedProductReviews = useMemo(() => {
     if (!selectedProduct) return [];
-    return reviews
-      .filter(r => r.productId === selectedProduct.id && r.status === 'APPROVED')
-      .sort((a, b) => {
-        if (reviewSortType === 'Recent') {
-          return new Date(b.date).getTime() - new Date(a.date).getTime();
-        } else {
-          return b.rating - a.rating;
+    return reviews.filter(r => r.productId === selectedProduct.id && r.status === 'APPROVED');
+  }, [reviews, selectedProduct]);
+
+  const photoReviewsCount = useMemo(() => {
+    return approvedProductReviews.filter(r => Array.isArray(r.images) && r.images.length > 0).length;
+  }, [approvedProductReviews]);
+
+  const filteredReviews = useMemo(() => {
+    return [...approvedProductReviews].sort((a, b) => {
+      const dateDiff = new Date(b.date).getTime() - new Date(a.date).getTime();
+      if (reviewSortType === 'WithPhotos') {
+        const aHasPhotos = Array.isArray(a.images) && a.images.length > 0 ? 1 : 0;
+        const bHasPhotos = Array.isArray(b.images) && b.images.length > 0 ? 1 : 0;
+        if (bHasPhotos !== aHasPhotos) return bHasPhotos - aHasPhotos;
+        if (bHasPhotos && aHasPhotos) {
+          const photoCountDiff = (b.images?.length || 0) - (a.images?.length || 0);
+          if (photoCountDiff !== 0) return photoCountDiff;
         }
-      });
-  }, [reviews, selectedProduct, reviewSortType]);
+        return dateDiff !== 0 ? dateDiff : b.rating - a.rating;
+      }
+      if (reviewSortType === 'Highest') {
+        return b.rating !== a.rating ? b.rating - a.rating : dateDiff;
+      }
+      return dateDiff !== 0 ? dateDiff : b.rating - a.rating;
+    });
+  }, [approvedProductReviews, reviewSortType]);
 
   const averageRating = useMemo(() => {
-    if (filteredReviews.length === 0) return 0;
-    return filteredReviews.reduce((acc, r) => acc + r.rating, 0) / filteredReviews.length;
-  }, [filteredReviews]);
+    if (approvedProductReviews.length === 0) return 0;
+    return approvedProductReviews.reduce((acc, r) => acc + r.rating, 0) / approvedProductReviews.length;
+  }, [approvedProductReviews]);
 
   const getProductRatingDetails = (productId: string) => {
     const prodReviews = reviews.filter(r => r.productId === productId && r.status === 'APPROVED');
@@ -2780,411 +2320,7 @@ function AppContent() {
     return result;
   }, [products, shopFilter, colorFilter, sizeFilter, priceRange, sortType]);
 
-  const renderSupportContent = (topic: string) => {
-    switch (topic) {
-      case 'Shipping':
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <section className="space-y-4">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Zone_Metrics</h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-mono">
-                <div className="p-6 border border-zinc-800 bg-zinc-900/30">
-                  <p className="text-[10px] text-zinc-500 font-bold mb-2">Zone_01 (Dhaka)</p>
-                  <p className="text-lg font-black uppercase">1 - 2 Business Days</p>
-                  <p className="text-xs text-zinc-400 mt-4 leading-relaxed">Local delivery network active across Dhaka metropolis. ৳80 delivery charge.</p>
-                </div>
-                <div className="p-6 border border-zinc-800 bg-zinc-900/30">
-                  <p className="text-[10px] text-zinc-500 font-bold mb-2">Zone_02 (Nationwide)</p>
-                  <p className="text-lg font-black uppercase">3 - 5 Business Days</p>
-                  <p className="text-xs text-zinc-400 mt-4 leading-relaxed">Secured courier relay to all major districts in Bangladesh. ৳150 delivery charge.</p>
-                </div>
-              </div>
-            </section>
-            
-            <section className="space-y-4">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Shipping Policy</h4>
-              <div className="p-6 border border-zinc-800 bg-zinc-900/30 font-mono text-sm text-zinc-300 space-y-4">
-                <p>• Orders are processed within <strong className="text-white">24 hours</strong> of placement during business days.</p>
-                <p>• <strong className="text-white">Free Shipping</strong> is automatically applied to all cart subtotals exceeding ৳5,000.</p>
-                <p>• All shipments are tracked and require a signature upon delivery to ensure maximum security.</p>
-                <p>• In the event of an unavoidable delay, customers will be notified immediately via their registered terminal email or phone.</p>
-              </div>
-            </section>
-          </div>
-        );
-      case 'Returns':
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700 font-mono">
-             <section className="space-y-4">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Return_Window</h4>
-              <p className="text-5xl font-black uppercase tracking-tighter">7 Days</p>
-              <p className="text-sm text-zinc-400 leading-relaxed uppercase">Assets must remain in 'Factory-New' status with tags intact.</p>
-            </section>
-          </div>
-        );
-      case 'Sizing':
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700 font-mono">
-            <section className="space-y-6">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Measurement_Matrix</h4>
-              <div className="overflow-x-auto border border-zinc-800">
-                <table className="w-full text-left text-[11px] font-black uppercase border-collapse">
-                  <thead>
-                    <tr className="bg-zinc-900 text-zinc-500 border-b border-zinc-800">
-                      <th className="py-4 px-6">Size_Tag</th>
-                      <th className="py-4 px-6">Chest (CM)</th>
-                      <th className="py-4 px-6">Length (CM)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-900">
-                    <tr><td className="py-4 px-6 text-[#0055ff]">SMALL</td><td className="py-4 px-6">57</td><td className="py-4 px-6">68</td></tr>
-                    <tr><td className="py-4 px-6 text-[#0055ff]">MEDIUM</td><td className="py-4 px-6">61</td><td className="py-4 px-6">72</td></tr>
-                    <tr><td className="py-4 px-6 text-[#0055ff]">LARGE</td><td className="py-4 px-6">65</td><td className="py-4 px-6">75</td></tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </div>
-        );
-      case 'Contact':
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700 font-mono">
-            <section className="space-y-8">
-              <div className="space-y-2">
-                <h4 className="text-xs font-black uppercase tracking-[0.4em] text-zinc-500">Direct_Relay</h4>
-                <p className="text-2xl md:text-3xl font-black text-white">REACH@STREETTHREADX.COM.BD</p>
-              </div>
-              <div className="space-y-4">
-                <h4 className="text-xs font-black uppercase tracking-[0.4em] text-zinc-500">Live_Encryption</h4>
-                <button 
-                  onClick={() => setIsChatOpen(true)}
-                  className="px-8 py-4 bg-[#0055ff] text-black font-black uppercase text-xs tracking-widest hover:bg-white transition-all flex items-center gap-3"
-                >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" />
-                  </svg>
-                  Initialize_Chat
-                </button>
-              </div>
-            </section>
-          </div>
-        );
-      case 'Track Order':
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700 font-mono">
-            <section className="space-y-6">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Order_Tracker</h4>
-              <p className="text-xs text-zinc-500 uppercase tracking-widest">Enter your ORDER_ID to track mission status.</p>
-              <div className="flex flex-col md:flex-row gap-4">
-                <input 
-                  type="text" 
-                  placeholder="ORD-XXXX" 
-                  className="bg-black border border-zinc-800 px-6 py-4 text-xs font-bold tracking-widest text-[#0055ff] outline-none focus:border-[#0055ff] flex-1 placeholder:text-zinc-800"
-                />
-                <button 
-                  onClick={() => {
-                    if (customerInfo?.email) {
-                      setCurrentView(ViewState.CUSTOMER_PROFILE);
-                      window.scrollTo(0, 0);
-                    } else {
-                      setCurrentView(ViewState.CUSTOMER_LOGIN);
-                      window.scrollTo(0, 0);
-                    }
-                  }}
-                  className="px-10 py-4 bg-white text-black font-black uppercase text-[10px] tracking-widest hover:bg-[#0055ff] hover:text-white transition-all"
-                >
-                  Sync Status
-                </button>
-              </div>
-            </section>
-          </div>
-        );
-      case 'Preview':
-        const selectedCustomProductObj = products.find(p => p.id === customizerProduct) || products[0];
-        const isHoodiePreset = selectedCustomProductObj ? (selectedCustomProductObj.name?.toLowerCase().includes('hoodie') || selectedCustomProductObj.category === 'Hoodies') : true;
-        return (
-          <div className="space-y-12 animate-in fade-in slide-in-from-bottom-4 duration-700 font-mono text-zinc-300">
-            <section className="space-y-4">
-              <h4 className="text-xl font-black uppercase text-[#0055ff] tracking-widest">Streetwear Lab</h4>
-              <p className="text-sm text-zinc-400 max-w-2xl leading-relaxed">
-                Design and preview custom street assets locally. Select from official bases, dye settings, custom graphics and active prints below to simulate physical streetwear specs.
-              </p>
-            </section>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left Column: Visual Mockup Simulator */}
-              <div className="lg:col-span-5 bg-[#030712] border border-zinc-800 p-8 rounded-2xl flex flex-col items-center justify-center relative min-h-[440px] shadow-2xl overflow-hidden group">
-                <div className="absolute top-4 left-4 text-[9px] uppercase font-bold text-zinc-500 bg-zinc-900/80 px-2 py-1 rounded border border-zinc-800/50">
-                  Mockup: {isHoodiePreset ? 'OVERSIZED HOODIE' : 'CLASSIC BOXLAYER TEE'}
-                </div>
-                <div className="absolute top-4 right-4 text-[9px] uppercase font-bold text-zinc-500 bg-zinc-900/80 px-2 py-1 rounded border border-zinc-800/50">
-                  Side: {customizerPrintPosition}
-                </div>
-
-                {/* Simulated Apparel Outer Silhouette */}
-                <div className="relative w-72 h-72 flex items-center justify-center transition-transform duration-300 group-hover:scale-[1.03]">
-                  {/* Outer shade backdrop behind the SVG wrapper */}
-                  <div 
-                    className="absolute inset-0 transition-all duration-500 flex items-center justify-center"
-                    style={{
-                      color: customizerColor
-                    }}
-                  >
-                    {isHoodiePreset ? (
-                      <svg viewBox="0 0 120 120" className="w-full h-full fill-current text-current stroke-zinc-900/30 stroke-1 drop-shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
-                        {/* Hood path */}
-                        <path d="M42,12 C42,12 60,3 78,12 C88,16 88,25 88,25 L75,26 C75,26 60,19 45,26 Z" />
-                        {/* Body, shoulders & sleeves */}
-                        <path d="M25,27 L38,24 L45,30 L75,30 L82,24 L95,27 L112,53 L100,61 L92,48 L92,97 L28,97 L28,48 L20,61 L8,53 Z" />
-                        {/* Kangaroo pocket */}
-                        {customizerPrintPosition === 'Chest' && (
-                          <path d="M42,72 L78,72 L82,90 L38,90 Z" fill="#000000" fillOpacity="0.25" />
-                        )}
-                        {/* Hood drawstring details */}
-                        {customizerPrintPosition === 'Chest' && (
-                          <>
-                            <line x1="54" y1="28" x2="54" y2="42" stroke="#000000" strokeWidth="1.2" strokeLinecap="round" opacity="0.4" />
-                            <line x1="66" y1="28" x2="66" y2="45" stroke="#000000" strokeWidth="1.2" strokeLinecap="round" opacity="0.4" />
-                          </>
-                        )}
-                      </svg>
-                    ) : (
-                      <svg viewBox="0 0 100 100" className="w-full h-full fill-current text-current stroke-zinc-900/30 stroke-1 drop-shadow-[0_10px_30px_rgba(0,0,0,0.6)]">
-                        {/* Crew neck classic T-shirt path */}
-                        <path d="M20,15 L35,15 C37,18 42,18 45,15 L60,15 L78,25 L68,34 L60,30 L60,88 L20,88 L20,30 L12,34 L4,25 Z" />
-                      </svg>
-                    )}
-                  </div>
-
-                  {/* Dynamic Print Overlay Block */}
-                  <div 
-                    className="absolute z-10 flex flex-col items-center justify-center text-center pointer-events-none transition-transform duration-300"
-                    style={{
-                      transform: `scale(${customizerActiveScale}) translateY(${isHoodiePreset ? '-5px' : '5px'})`,
-                      maxWidth: '120px'
-                    }}
-                  >
-                    {/* SVG Graphic presets overlay */}
-                    {customizerGraphic === 'ThreatX Shield' && (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-14 h-14 text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.4)] animate-pulse">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                      </svg>
-                    )}
-                    {customizerGraphic === 'Cyber Skull' && (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-14 h-14 text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.4)]">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 2a5 5 0 00-5 5v3a3 3 0 000 6h1a1 1 0 011 1v2a2 2 0 002 2h2a2 2 0 002-2v-2a1 1 0 011-1h1a3 3 0 000-6V7a5 5 0 00-5-5z" />
-                        <circle cx="9.5" cy="8.5" r="1.5" fill="currentColor" />
-                        <circle cx="14.5" cy="8.5" r="1.5" fill="currentColor" />
-                      </svg>
-                    )}
-                    {customizerGraphic === 'Matrix Cipher' && (
-                      <div className="font-mono text-[7px] leading-tight text-[#10b981] font-black drop-shadow-[0_0_5px_rgba(16,185,129,0.7)] text-center tracking-widest my-1 uppercase">
-                        <div>1010110</div>
-                        <div>0011010</div>
-                        <div>1110001</div>
-                      </div>
-                    )}
-                    {customizerGraphic === 'Street Tribal' && (
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} className="w-14 h-14 text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.3)]">
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M4 4h16L12 20Zm4 4h8L12 14Z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M2 12h20M12 2v20" />
-                      </svg>
-                    )}
-
-                    {/* custom text print with glow overlay */}
-                    {customizerText && (
-                      <div 
-                        className="text-[9px] font-black tracking-[0.25em] uppercase mt-2.5 break-all max-w-[110px] drop-shadow-[0_2px_8px_var(--tw-shadow-color)]"
-                        style={{ 
-                          color: customizerTextColor,
-                          textShadow: `0 0 8px ${customizerTextColor}`
-                        }}
-                      >
-                        {customizerText}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                {/* Subtitle spec tags */}
-                <div className="w-full mt-4 pt-4 border-t border-zinc-900 flex justify-between items-center text-[10px] text-zinc-500 font-mono">
-                  <span>SCALE: {Math.round(customizerActiveScale * 100)}%</span>
-                  <span>BASE: {customizerColor === '#121214' ? 'OBSIDIAN' : customizerColor === '#374151' ? 'ASPHALT' : customizerColor === '#991b1b' ? 'CRIMSON' : customizerColor === '#064e3b' ? 'FOREST' : 'SLATE'}</span>
-                </div>
-              </div>
-
-              {/* Right Column: Customizer Controls */}
-              <div className="lg:col-span-7 space-y-6">
-                {/* 1. Base model selection */}
-                <div className="bg-[#050b14] border border-zinc-800/80 p-5 rounded-xl space-y-3">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider block">01 / Choose Base Apparel</span>
-                  <div className="grid grid-cols-2 gap-3">
-                    <button 
-                      onClick={() => {
-                        setCustomizerProduct('');
-                        setCustomizerColor('#121214');
-                      }}
-                      className={`py-3 px-4 border text-[10px] font-black uppercase tracking-wider text-center transition-all ${customizerProduct === '' ? 'bg-[#0055ff] text-white border-[#0055ff]' : 'border-zinc-800 text-zinc-400 hover:text-white'}`}
-                    >
-                      Default Oversized Hoodie
-                    </button>
-                    <button 
-                      onClick={() => {
-                        const tShirtObj = products.find(p => p.name.toLowerCase().includes('shirt') || p.category === 'T-Shirts');
-                        if (tShirtObj) {
-                          setCustomizerProduct(tShirtObj.id);
-                        } else {
-                          setCustomizerProduct('t-shirt-fallback');
-                        }
-                      }}
-                      className={`py-3 px-4 border text-[10px] font-black uppercase tracking-wider text-center transition-all ${customizerProduct !== '' ? 'bg-[#0055ff] text-white border-[#0055ff]' : 'border-zinc-800 text-zinc-400 hover:text-white'}`}
-                    >
-                      Classic Street T-Shirt
-                    </button>
-                  </div>
-                </div>
-
-                {/* 2. Dye settings / apparel shades */}
-                <div className="bg-[#050b14] border border-zinc-800/80 p-5 rounded-xl space-y-3">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider block">02 / Dye Shader Color</span>
-                  <div className="flex items-center gap-4 flex-wrap">
-                    {[
-                      { code: '#121214', name: 'Obsidian' },
-                      { code: '#374151', name: 'Asphalt' },
-                      { code: '#991b1b', name: 'Crimson' },
-                      { code: '#064e3b', name: 'Forest' },
-                      { code: '#2e1065', name: 'Dusk' }
-                    ].map(color => (
-                      <button 
-                        key={color.code}
-                        onClick={() => setCustomizerColor(color.code)}
-                        className={`flex items-center gap-2 px-3 py-1.5 border rounded-full text-[10px] font-black uppercase transition-all ${customizerColor === color.code ? 'border-white text-white' : 'border-zinc-800 text-zinc-400'}`}
-                      >
-                        <span className="w-3.5 h-3.5 rounded-full border border-black/30 block shrink-0" style={{ backgroundColor: color.code }}></span>
-                        {color.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 3. Graphic decal presets */}
-                <div className="bg-[#050b14] border border-zinc-800/80 p-5 rounded-xl space-y-3">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider block">03 / Central Vector Decal</span>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    {['ThreatX Shield', 'Cyber Skull', 'Matrix Cipher', 'Street Tribal', 'None'].map(graphic => (
-                      <button 
-                        key={graphic}
-                        onClick={() => setCustomizerGraphic(graphic)}
-                        className={`py-2 px-1.5 border text-[10px] font-black uppercase tracking-wider text-center transition-all ${customizerGraphic === graphic ? 'bg-zinc-800 border-white text-white shadow-[0_0_10px_rgba(255,255,255,0.05)]' : 'border-zinc-900 text-zinc-400 hover:text-white'}`}
-                      >
-                        {graphic}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 4. Placement side  */}
-                <div className="bg-[#050b14] border border-zinc-800/80 p-5 rounded-xl space-y-3">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider block">04 / Print Position</span>
-                  <div className="flex gap-2">
-                    {['Chest', 'Back'].map(pos => (
-                      <button 
-                        key={pos}
-                        onClick={() => setCustomizerPrintPosition(pos as 'Chest' | 'Back')}
-                        className={`flex-1 py-2.5 border text-[10px] font-black uppercase tracking-wider text-center transition-all ${customizerPrintPosition === pos ? 'bg-zinc-800 border-zinc-700 text-white' : 'border-zinc-900 text-zinc-500 hover:text-white'}`}
-                      >
-                        {pos} Print View
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* 5. Custom typography print & color settings */}
-                <div className="bg-[#050b14] border border-zinc-800/80 p-5 rounded-xl space-y-4">
-                  <span className="text-[10px] font-black uppercase text-zinc-500 tracking-wider block">05 / Embroidery & Overlay Prints</span>
-                  
-                  <div className="space-y-2">
-                    <label className="text-[9px] uppercase tracking-wider text-zinc-500">Custom Text Prompt</label>
-                    <input 
-                      type="text"
-                      maxLength={15}
-                      value={customizerText}
-                      onChange={(e) => setCustomizerText(e.target.value)}
-                      placeholder="ENTER TEXT"
-                      className="w-full bg-black border border-zinc-800 focus:border-zinc-700 outline-none px-4 py-3 text-xs uppercase tracking-[0.25em] font-black text-white"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-[9px] uppercase tracking-wider text-zinc-500 font-mono">Glow Text Ink</label>
-                    <div className="flex gap-2 flex-wrap">
-                      {[
-                        { code: '#0055ff', name: 'Blue Glow' },
-                        { code: '#10b981', name: 'Acid Green' },
-                        { code: '#ef4444', name: 'Heat Red' },
-                        { code: '#ffffff', name: 'Hyper White' },
-                        { code: '#eab308', name: 'Laser Yellow' }
-                      ].map(color => (
-                        <button 
-                          key={color.code}
-                          onClick={() => setCustomizerTextColor(color.code)}
-                          className={`flex items-center gap-2 px-3 py-1.5 border rounded-lg text-[9px] font-black uppercase transition-all ${customizerTextColor === color.code ? 'border-white text-white' : 'border-zinc-900 text-zinc-500'}`}
-                        >
-                          <span className="w-1.5 h-1.5 rounded-full block" style={{ backgroundColor: color.code, boxShadow: `0 0 6px ${color.code}` }}></span>
-                          {color.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2 pt-2">
-                    <div className="flex justify-between items-center text-[9px] uppercase tracking-wider text-zinc-500">
-                      <span>Decal Print Scale</span>
-                      <span className="font-mono text-zinc-300">{Math.round(customizerActiveScale * 100)}%</span>
-                    </div>
-                    <input 
-                      type="range"
-                      min="0.6"
-                      max="1.5"
-                      step="0.05"
-                      value={customizerActiveScale}
-                      onChange={(e) => setCustomizerActiveScale(parseFloat(e.target.value))}
-                      className="w-full accent-[#0055ff] cursor-ew-resize bg-zinc-900 border border-zinc-800 h-2 rounded-lg"
-                    />
-                  </div>
-                </div>
-
-                {/* Submit button details */}
-                <button 
-                  onClick={() => {
-                    showToast(
-                      <div className="flex flex-col gap-2 relative z-50">
-                        <div className="font-bold text-sm tracking-normal capitalize flex items-center gap-1.5 text-emerald-400">
-                          <svg className="w-5 h-5 text-emerald-400" viewBox="0 0 20 20" fill="currentColor">
-                            <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                          </svg>
-                          Proposal Locked
-                        </div>
-                        <div className="text-xs text-zinc-300 font-normal normal-case leading-relaxed bg-black/40 p-2 rounded border border-emerald-500/10">
-                          Your bespoke spec layout is registered!
-                          <div className="text-[10px] text-zinc-400 font-mono mt-1 uppercase tracking-wider">
-                            BASE: {isHoodiePreset ? 'HOODIE' : 'TEE'} &middot; TEXT: {customizerText || 'NONE'} &middot; INK: {customizerTextColor}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }}
-                  className="w-full py-4 bg-[#0055ff] hover:bg-[#0044cc] text-white font-black uppercase tracking-[0.2em] text-[10px] rounded-full transition-all duration-300 shadow-[0_4px_20px_rgba(0,85,255,0.4)]"
-                >
-                  Acquire Bespoke Design Spec Sheet
-                </button>
-              </div>
-            </div>
-          </div>
-        );
-      default: return null;
-    }
-  };
+  // Support content is rendered via components/views/SupportView.tsx
 
   const toggleWishlist = (product: Product) => {
     setWishlist(prev => {
@@ -3214,13 +2350,19 @@ function AppContent() {
     window.open(shareUrl, 'share-dialog', 'width=600,height=450');
   };
 
+  const hasCustomDarkBg =
+    isDark &&
+    socialSettings.appearance?.middleColor &&
+    socialSettings.appearance.middleColor.toLowerCase() !== '#000000';
+
   return (
     <div 
-      className="min-h-screen flex flex-col selection:bg-[#0055ff] selection:text-white bg-black font-mono transition-colors duration-500"
-      style={{
-        backgroundColor: socialSettings.appearance?.middleColor || '#000000',
-        '--tw-bg-opacity': 1,
-      } as React.CSSProperties}
+      className="min-h-screen flex flex-col selection:bg-zinc-900 selection:text-white dark:selection:bg-[#0055ff] dark:selection:text-white bg-white dark:bg-black text-zinc-900 dark:text-white transition-colors duration-200"
+      style={
+        hasCustomDarkBg
+          ? ({ backgroundColor: socialSettings.appearance?.middleColor } as React.CSSProperties)
+          : undefined
+      }
     >
       {isLiveEditMode && currentView === ViewState.STORE && (
         <LiveEditorPanel />
@@ -3248,9 +2390,10 @@ function AppContent() {
       {currentView !== ViewState.ADMIN_DASHBOARD && (
         <Navbar 
           cartCount={cart.reduce((a, b) => a + b.quantity, 0)} 
+          cartTotal={cartTotal}
           setView={setCurrentView} 
           toggleCart={() => setIsCartOpen(!isCartOpen)} 
-          toggleSearch={() => setIsSearchOpen(!isSearchOpen)}
+          toggleSearch={() => setIsSearchOpen(!isSearchOpen)} 
           currentView={currentView} 
           onNavigate={handleStoreNavigate}
           activeFilter={shopFilter} 
@@ -3258,6 +2401,18 @@ function AppContent() {
           isBannerEnabled={socialSettings.announcementBanner?.enabled}
           cartBounce={cartBounce}
           customerInfo={customerInfo}
+          loggedInCustomerEmail={loggedInCustomerEmail}
+          orders={orders}
+          onQuickTrackOrder={(orderId: string) => {
+            const cleanId = orderId.replace(/^#/, '').trim();
+            if (!cleanId) return;
+            setQuickTrackRequest((prev) => ({ id: cleanId, seq: (prev?.seq || 0) + 1 }));
+            window.location.hash = `track=${encodeURIComponent(cleanId)}`;
+            setCurrentView(ViewState.TRACK_ORDER);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onQuickTrackEmpty={() => showToast('Enter an Order ID to track your shipment.')}
+          onMobileDrawerChange={setIsNavbarDrawerOpen}
           onLogoutCustomer={async () => {
             try {
               const { logOut } = await import('./firebase');
@@ -3288,689 +2443,115 @@ function AppContent() {
 
       <main className={`flex-1 ${currentView === ViewState.ADMIN_DASHBOARD ? "" : "pb-20 md:pb-0"}`}>
         {currentView === ViewState.STORE && (
-          <div className={`animate-in fade-in duration-700 ${socialSettings.announcementBanner?.enabled ? 'pt-28' : 'pt-20'} px-4 md:px-8`}>
-            <section className="relative h-[40vh] md:h-[50vh] w-full max-w-7xl mx-auto overflow-hidden flex items-center px-6 md:px-12 group rounded-3xl my-6 shadow-2xl">
-              {showRotateCue && (
-                <div className="absolute inset-0 z-20 flex items-center justify-center pointer-events-none animate-in fade-in fade-out duration-1000 zoom-in">
-                  <div className="flex flex-col items-center gap-4 bg-black/60 backdrop-blur-sm p-8 rounded-none border border-zinc-700/50">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="w-12 h-12 text-white animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 15l-2 5L9 9l11 4-5 2zm0 0l5 5M7.188 2.239l.777 2.897M5.136 7.965l-2.898-.777M13.95 4.05l-2.122 2.122m-5.657 5.656l-2.12 2.122" />
-                    </svg>
-                    <span className="text-[10px] font-black uppercase tracking-widest text-white">Drag to Rotate</span>
-                  </div>
-                </div>
-              )}
-              
-              {/* Dynamic Hero Image */}
-              {(() => {
-                const defaultImages = [
-                  "https://images.unsplash.com/photo-1552374196-1ab2a1c593e8?auto=format&fm=webp&fit=crop&q=80&w=1920",
-                  "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&q=80&w=1920",
-                  "https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fit=crop&q=80&w=1920"
-                ];
-                const images = socialSettings.heroImages && socialSettings.heroImages.length > 0 
-                  ? socialSettings.heroImages 
-                  : defaultImages;
-                
-                return (
-                  <>
-                    <img 
-                      loading="lazy"
-                      key={heroImageIndex} /* Force re-render for animation */
-                      fetchPriority="high" 
-                      src={images[heroImageIndex] || images[0] || defaultImages[0]} 
-                      onClick={() => {
-                        if (isLiveEditMode) {
-                          setSelectedLiveElement('heroImage');
-                        }
-                      }}
-                      className={`absolute inset-0 w-full h-full object-cover brightness-50 contrast-125 transition-transform duration-[10s] drag-none animate-in fade-in zoom-in-95 duration-1000 ${
-                        isLiveEditMode 
-                          ? `hover:outline hover:outline-4 hover:outline-[#0055ff] outline-offset-[-4px] cursor-pointer ring-4 ${selectedLiveElement === 'heroImage' ? 'ring-[#0055ff] border-4 border-[#0055ff]' : 'ring-transparent'}` 
-                          : 'hover:scale-105'
-                      }`} 
-                      alt={`Streetwear Hero ${heroImageIndex}`} 
-                      referrerPolicy="no-referrer" 
-                    />
-                    
-                    {/* Navigation Buttons */}
-                    {images.length > 1 && (
-                      <>
-                        <div className="absolute inset-x-0 bottom-6 md:bottom-10 flex justify-center z-30 pointer-events-none">
-                          <div className="flex items-center gap-2 bg-black/70 px-4 py-3 md:px-6 md:py-4 backdrop-blur-md border border-white/10 pointer-events-auto">
-                            {images.map((_, i) => (
-                              <button 
-                                key={i}
-                                onClick={() => setHeroImageIndex(i)}
-                                className={`w-1.5 h-1.5 md:w-2 md:h-2 rounded-full transition-all ${i === heroImageIndex ? 'bg-white scale-125' : 'bg-white/30 hover:bg-white/50'}`} 
-                              />
-                            ))}
-                          </div>
-                        </div>
-
-                        {/* Large Side Arrows */}
-                        <button 
-                          onClick={() => setHeroImageIndex(prev => prev === 0 ? images.length - 1 : prev - 1)}
-                          className="absolute left-4 md:left-8 top-1/2 -translate-y-1/2 w-12 h-12 md:w-16 md:h-16 flex items-center justify-center bg-transparent text-white hover:bg-black/30 hover:backdrop-blur-sm transition-all rounded-full z-30 opacity-0 group-hover:opacity-100"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 md:h-10 md:w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 19l-7-7 7-7" />
-                          </svg>
-                        </button>
-
-                        <button 
-                          onClick={() => setHeroImageIndex(prev => (prev + 1) % images.length)}
-                          className="absolute right-4 md:right-8 top-1/2 -translate-y-1/2 w-12 h-12 md:w-16 md:h-16 flex items-center justify-center bg-transparent text-white hover:bg-black/30 hover:backdrop-blur-sm transition-all rounded-full z-30 opacity-0 group-hover:opacity-100"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" className="h-8 w-8 md:h-10 md:w-10" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 5l7 7-7 7" />
-                          </svg>
-                        </button>
-                      </>
-                    )}
-                  </>
-                );
-              })()}
-
-              <div className="relative z-10 max-w-2xl space-y-8">
-                <div className="space-y-4">
-                  <span className="text-[#0055ff] font-bold text-xs uppercase tracking-[0.3em]">Drop 02 // 2024</span>
-                  <div 
-                    onClick={() => {
-                      if (isLiveEditMode) {
-                        setSelectedLiveElement('heroTitle');
-                      }
-                    }}
-                    className={`relative transition-all group/title ${
-                      isLiveEditMode 
-                        ? `ring-2 ${selectedLiveElement === 'heroTitle' ? 'ring-[#0055ff] bg-black/40' : 'ring-transparent hover:ring-[#0055ff]/50 bg-black/20 hover:bg-black/30'} cursor-pointer p-4 -ml-4 rounded-sm` 
-                        : ''
-                    }`}
-                  >
-                    {isLiveEditMode && (
-                      <span className="absolute top-1 left-2 text-[8px] uppercase tracking-wider bg-[#0055ff] text-white px-1 font-mono font-bold z-20">Edit Title</span>
-                    )}
-                    <h1 
-                      className={`font-black heading-font italic uppercase leading-tight tracking-tighter whitespace-pre-wrap ${
-                        socialSettings.siteContent?.heroTitleSize === 'mega' ? 'text-6xl md:text-8xl' :
-                        socialSettings.siteContent?.heroTitleSize === 'large' ? 'text-5xl md:text-6xl' :
-                        socialSettings.siteContent?.heroTitleSize === 'medium' ? 'text-4xl md:text-5xl' :
-                        'text-5xl md:text-7xl'
-                      }`}
-                      style={{ color: socialSettings.siteContent?.heroTitleColor || undefined }}
-                    >
-                      {socialSettings.siteContent?.heroTitle !== undefined ? socialSettings.siteContent.heroTitle : (
-                        <>Urban <br/><span className="text-stroke-white text-transparent border-white">Elysium</span></>
-                      )}
-                    </h1>
-                  </div>
-                  <div 
-                    onClick={() => {
-                      if (isLiveEditMode) {
-                        setSelectedLiveElement('heroSubtitle');
-                      }
-                    }}
-                    className={`relative transition-all group/subtitle ${
-                      isLiveEditMode 
-                        ? `ring-2 ${selectedLiveElement === 'heroSubtitle' ? 'ring-[#0055ff] bg-black/40' : 'ring-transparent hover:ring-[#0055ff]/50 bg-black/20 hover:bg-black/30'} cursor-pointer p-4 -ml-4 rounded-sm` 
-                        : ''
-                    }`}
-                  >
-                    {isLiveEditMode && (
-                      <span className="absolute top-1 left-2 text-[8px] uppercase tracking-wider bg-[#0055ff] text-white px-1 font-mono font-bold z-20">Edit Subtitle</span>
-                    )}
-                    <p className="text-sm md:text-base max-w-lg" style={{ color: socialSettings.siteContent?.heroSubtitleColor || '#a1a1aa' }}>
-                      {socialSettings.siteContent?.heroSubtitle || "Engineered for the modern urban environment. Uncompromising quality meets minimalist industrial design."}
-                    </p>
-                  </div>
-                  {socialSettings.sale?.enabled && (
-                    <CountdownTimer endTime={socialSettings.sale.endTime} title={socialSettings.sale.title} />
-                  )}
-                </div>
-                <button 
-                  onClick={() => handleStoreNavigate('ALL', true)} 
-                  className="bg-white text-black px-10 py-4 font-bold text-sm hover:bg-[#0055ff] hover:text-white transition-all"
-                >
-                  Shop Now
-                </button>
-              </div>
-            </section>
-            
-            <section id="product-matrix" className="max-w-7xl mx-auto px-6 py-20 flex flex-col gap-12 scroll-mt-20">
-               {shopFilter === 'ALL' && (
-                 <div className="space-y-12 mb-12">
-                   <div className="flex flex-col md:flex-row justify-between items-end gap-6 border-b border-zinc-800 pb-8">
-                      <div className="space-y-1">
-                        <h2 className="text-xs font-black uppercase tracking-[0.4em] text-[#0055ff]">New_Arrivals</h2>
-                        <h3 className="text-4xl font-black heading-font uppercase">Latest Drops</h3>
-                      </div>
-                   </div>
-                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-8 lg:gap-10">
-                     {products.filter(p => p.isNewArrival).slice(0, 4).map((product, index) => (
-                       <TiltCard 
-                           key={`latest-${product.id}`} 
-                           initial={{ opacity: 0, y: 30 }}
-                           whileInView={{ opacity: 1, y: 0 }}
-                           viewport={{ once: true, margin: "-50px" }}
-                           transition={{ duration: 0.6, delay: index * 0.1, ease: [0.16, 1, 0.3, 1] }}
-                           whileHover={{ y: -8, transition: { duration: 0.3 } }}
-                           onClick={() => { setSelectedSize(''); setQuickViewProduct(product); }}
-                           className="group relative flex flex-col cursor-pointer p-4 md:p-5 bg-[#010816] md:bg-gradient-to-b md:from-[#030b1c] md:to-[#01050e] border border-[#0033aa]/50 rounded-[2rem] shadow-[0_10px_30px_-10px_rgba(0,50,200,0.2)] hover:shadow-[0_20px_40px_-10px_rgba(0,100,255,0.4)] transition-all duration-500"
-                         >
-                         <div className="relative w-full aspect-[1/1] sm:aspect-[4/5] object-contain overflow-hidden rounded-xl bg-[#001433] border border-[#0044cc]/40 shadow-[inset_0_0_25px_rgba(0,60,255,0.1)] transition-all duration-300 group-hover:border-[#0066ff]">
-                           <img loading="lazy" src={product.images?.[0] || 'https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800'} className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-110" alt={product.name} referrerPolicy="no-referrer" />
-                           <div className="absolute top-4 left-4 flex flex-col gap-2 z-10">
-                             <div className="bg-gradient-to-r from-[#0044cc] to-[#0099ff] border border-[#66bcff] shadow-[0_5px_15px_rgba(0,150,255,0.5)] rounded-md text-white text-[9px] font-black px-3 py-1.5 uppercase tracking-widest w-fit">New</div>
-                             {product.stock > 0 && product.stock < 5 && (
-                               <div className="bg-rose-500/90 backdrop-blur-md border border-rose-400 shadow-[0_5px_15px_rgba(244,63,94,0.5)] rounded-md text-white text-[9px] font-black px-3 py-1.5 uppercase tracking-widest flex items-center gap-1 w-fit animate-pulse">
-                                 <svg xmlns="http://www.w3.org/2000/svg" className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-                                 Low Stock
-                               </div>
-                             )}
-                           </div>
-                           <button 
-                             onClick={(e) => { 
-                               e.stopPropagation(); 
-                               setSelectedSize('');
-                               setQuickViewProduct(product);
-                             }}
-                             className="absolute top-24 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center bg-black/40 backdrop-blur-md text-zinc-400 hover:text-[#0055ff] hover:bg-white border border-white/10 shadow-lg active:scale-95 transition-all"
-                             title="Quick View"
-                           >
-                             <Maximize2 size={13} />
-                           </button>
-                           <button 
-                             onClick={(e) => { e.stopPropagation(); toggleCompare(product); }}
-                             className={`absolute top-4 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all ${compareList.find(p => p.id === product.id) ? 'bg-[#0055ff] text-white shadow-[0_0_15px_rgba(0,85,255,0.6)]' : 'bg-black/40 backdrop-blur-md text-zinc-400 hover:text-white border border-white/10'}`}
-                             title="Compare Product"
-                           >
-                             <ArrowRightLeft size={14} />
-                           </button>
-                           <button 
-                             onClick={(e) => { e.stopPropagation(); toggleWishlist(product); }}
-                             className={`absolute top-14 right-4 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all ${wishlist.some(p => p.id === product.id) ? 'bg-rose-500 text-white shadow-[0_0_15px_rgba(244,63,94,0.6)] border border-rose-400/30' : 'bg-black/40 backdrop-blur-md text-zinc-400 hover:text-rose-400 border border-white/10'}`}
-                             title={wishlist.some(p => p.id === product.id) ? "Remove from Wishlist" : "Add to Wishlist"}
-                           >
-                             <Heart size={14} className={wishlist.some(p => p.id === product.id) ? "fill-current" : ""} />
-                           </button>
-                           {product.stock <= 0 && (
-                             <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-20 backdrop-blur-[2px]">
-                               <div className="border-2 border-white/20 px-6 py-2 bg-black/40 rotate-[-12deg]">
-                                 <span className="text-white text-xs font-black uppercase tracking-[0.3em]">Sold_Out</span>
-                               </div>
-                             </div>
-                           )}
-                           <div 
-                             className="absolute inset-0 bg-[#001133]/60 opacity-0 group-hover:opacity-100 transition-all duration-300 flex items-center justify-center backdrop-blur-sm"
-                             onClick={(e) => {
-                               e.stopPropagation();
-                               if (product.stock <= 0) return;
-                               const defaultSize = product.sizes?.[0] || 'M';
-                               const defaultColor = product.colors?.[0];
-                               addToCart(product, defaultSize, defaultColor, 1, true);
-                             }}
-                           >
-                             <div className="flex flex-row gap-2 w-full px-2.5 justify-center items-center">
-                               <button 
-                                 className={`flex-1 bg-gradient-to-r from-[#0055ff] to-[#0088ff] text-white py-2.5 px-2 text-[9px] font-black uppercase tracking-wider rounded-xl shadow-[0_4px_12px_rgba(0,150,255,0.4)] border border-[#80c0ff] hover:scale-105 active:scale-95 transition-all text-center flex items-center justify-center gap-1.5 ${product.stock <= 0 ? 'opacity-20 grayscale cursor-not-allowed' : ''}`}
-                                 onClick={(e) => {
-                                   if (product.stock <= 0) return;
-                                   e.stopPropagation();
-                                   const defaultSize = product.sizes?.[0] || 'M';
-                                   const defaultColor = product.colors?.[0];
-                                   addToCart(product, defaultSize, defaultColor, 1, false, true);
-                                 }}
-                                 title="Adds one item with default options to your cart"
-                                >
-                                  <ShoppingBag size={11} className="flex-shrink-0" />
-                                  <span className="truncate">{product.stock <= 0 ? 'Sold Out' : 'Buy'}</span>
-                               </button>
-                               <button 
-                                 className="flex-1 bg-white/10 backdrop-blur-md text-white py-2.5 px-2 text-[9px] font-black uppercase tracking-wider rounded-xl border border-white/20 hover:bg-white/20 hover:scale-105 active:scale-95 transition-all text-center flex items-center justify-center gap-1.5"
-                                 onClick={(e) => {
-                                   e.stopPropagation();
-                                   setSelectedSize('');
-                                   setQuickViewProduct(product);
-                                 }}
-                               >
-                                 <Eye size={11} className="flex-shrink-0" />
-                                 <span className="truncate font-black">View</span>
-                               </button>
-                             </div>
-                           </div>
-                         </div>
-                         <div className="mt-4 px-2 space-y-1">
-                           <h4 className="font-black uppercase tracking-tighter text-sm text-white group-hover:text-[#4da6ff] drop-shadow-[0_0_10px_rgba(0,100,255,0.3)] transition-colors">{product.name}</h4>
-                            {/* Star Rating Row */}
-                            {(() => {
-                              const ratingDetails = getProductRatingDetails(product.id);
-                              return (
-                                <div className="flex items-center gap-1.5 mt-0.5" title={`${ratingDetails.average.toFixed(1)} out of 5 stars (${ratingDetails.count} reviews)`}>
-                                  <div className="flex items-center text-[#ffb800]">
-                                    {[1, 2, 3, 4, 5].map((star) => (
-                                      <Star
-                                        key={star}
-                                        size={9}
-                                        className={`${star <= Math.round(ratingDetails.average) ? 'fill-[#ffb800] text-[#ffb800]' : 'text-zinc-700 fill-none'}`}
-                                      />
-                                    ))}
-                                  </div>
-                                  <span className="text-[9px] font-mono font-black text-zinc-400">
-                                    {ratingDetails.average.toFixed(1)} ({ratingDetails.count})
-                                  </span>
-                                </div>
-                              );
-                            })()}
-                           <div className="flex items-center gap-2">
-                             <p className="text-[10px] text-[#3399ff] font-black drop-shadow-[0_2px_15px_rgba(0,150,255,0.5)]">৳{product.price.toLocaleString()}</p>
-                             {product.originalPrice && product.originalPrice > product.price && (
-                               <p className="text-[9px] text-zinc-500 line-through font-bold">৳{product.originalPrice.toLocaleString()}</p>
-                             )}
-                           </div>
-                           <StockProgressBar stock={product.stock} />
-                         </div>
-                       </TiltCard>
-                     ))}
-                   </div>
-                 </div>
-               )}
-
-               <div id="lookbook" className="py-20 mb-12">
-                 <div className="flex flex-col md:flex-row justify-between items-end gap-6 mb-12 border-b border-zinc-800 pb-8">
-                    <div className="space-y-1">
-                      <h2 className="text-xs font-black uppercase tracking-[0.4em] text-[#0055ff]">Visual_Narrative</h2>
-                      <h3 className="text-4xl font-black heading-font uppercase">Lookbook SS/24</h3>
-                    </div>
-                 </div>
-                 <div className="grid grid-cols-1 md:grid-cols-12 gap-4 h-[800px]">
-                    <div className="md:col-span-8 relative overflow-hidden group">
-                      <img loading="lazy" src="https://images.unsplash.com/photo-1523381210434-271e8be1f52b?auto=format&fm=webp&fit=crop&q=80&w=1200" className="w-full h-full object-cover grayscale hover:grayscale-0 transition-all duration-1000 scale-105 group-hover:scale-100" alt="Lookbook 1" />
-                      <div className="absolute bottom-10 left-10 text-white z-10 transition-transform group-hover:-translate-y-2">
-                        <span className="text-[10px] font-black uppercase tracking-[0.3em] bg-[#0055ff] px-4 py-2">Shadows & Structure</span>
-                      </div>
-                    </div>
-                    <div className="md:col-span-4 grid grid-rows-2 gap-4">
-                      <div className="relative overflow-hidden group">
-                        <img loading="lazy" src="https://images.unsplash.com/photo-1483393458019-411bc3f77c94?auto=format&fm=webp&fit=crop&q=80&w=600" className="w-full h-full object-cover grayscale hover:grayscale-0 transition-all duration-1000 scale-105 group-hover:scale-100" alt="Lookbook 2" />
-                      </div>
-                      <div className="relative overflow-hidden group bg-[#0055ff] flex items-center justify-center p-12 text-center text-white">
-                         <div className="space-y-4">
-                            <h4 className="text-2xl font-black heading-font uppercase italic tracking-tighter">Explore the <br/>Craft</h4>
-                            <p className="text-[10px] uppercase tracking-widest opacity-80 leading-relaxed font-bold">Every stitch tells a story of urban resilience and technical precision.</p>
-                         </div>
-                      </div>
-                    </div>
-                 </div>
-               </div>
-
-               <div className="flex flex-col md:flex-row justify-between items-end gap-6 border-b border-zinc-800 pb-8">
-                  <div className="space-y-1">
-                    <h2 className="text-xs font-black uppercase tracking-[0.4em] text-[#0055ff]">Collection_Matrix</h2>
-                    <h3 className="text-4xl font-black heading-font uppercase">{shopFilter.replace('_', ' ')}</h3>
-                    <p className="text-[10px] font-black uppercase text-zinc-500 tracking-widest">{filteredProducts.length} Assets_Identified</p>
-                  </div>
-                  <div className="flex flex-wrap gap-4 items-center text-xs font-bold tracking-widest">
-                    <select 
-                      value={sortType} 
-                      onChange={(e) => setSortType(e.target.value)}
-                      className="bg-zinc-900 border border-zinc-800 text-white px-4 py-2 outline-none focus:border-[#0055ff] transition-colors"
-                    >
-                      <option value="Newest">Sort: Newest</option>
-                      <option value="Popularity">Sort: Popularity</option>
-                      <option value="Price (Low to High)">Price: Low to High</option>
-                      <option value="Price (High to Low)">Price: High to Low</option>
-                      <option value="Best Selling">Best Selling</option>
-                    </select>
-                    
-                    <select 
-                      value={sizeFilter} 
-                      onChange={(e) => setSizeFilter(e.target.value)}
-                      className="bg-zinc-900 border border-zinc-800 text-white px-4 py-2 outline-none focus:border-[#0055ff] transition-colors"
-                    >
-                      <option value="">Size: All</option>
-                      <option value="S">Small</option>
-                      <option value="M">Medium</option>
-                      <option value="L">Large</option>
-                      <option value="XL">X-Large</option>
-                    </select>
-
-                    <select 
-                      value={colorFilter} 
-                      onChange={(e) => setColorFilter(e.target.value)}
-                      className="bg-zinc-900 border border-zinc-800 text-white px-4 py-2 outline-none focus:border-[#0055ff] transition-colors"
-                    >
-                      <option value="">Color: All</option>
-                      <option value="Black">Black</option>
-                      <option value="White">White</option>
-                      <option value="Grey">Grey</option>
-                      <option value="Red">Red</option>
-                      <option value="Blue">Blue</option>
-                    </select>
-
-                    <div className="flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-4 py-2">
-                       <span>Limit: ৳{priceRange}</span>
-                       <input 
-                         type="range" 
-                         min="0" 
-                         max="50000" 
-                         step="1000"
-                         value={priceRange}
-                         onChange={(e) => setPriceRange(Number(e.target.value))}
-                         className="w-24 accent-[#0055ff]"
-                       />
-                    </div>
-                  </div>
-               </div>
-               
-               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6 md:gap-8 lg:gap-10 min-h-[400px]">
-                {filteredProducts.length > 0 ? filteredProducts.map((product, index) => (
-                  <TiltCard
-                     initial={{ opacity: 0, y: 30 }}
-                     whileInView={{ opacity: 1, y: 0 }}
-                     viewport={{ once: true, margin: "-50px" }}
-                     transition={{ duration: 0.6, delay: (index % 4) * 0.1, ease: [0.16, 1, 0.3, 1] }}
-                     whileHover={{ y: -8, transition: { duration: 0.2 } }}
-                     key={product.id} className="group relative flex flex-col cursor-pointer p-4 md:p-5 bg-[#010816] md:bg-gradient-to-b md:from-[#030b1c] md:to-[#01050e] border border-[#0033aa]/50 rounded-[2rem] shadow-[0_10px_30px_-10px_rgba(0,50,200,0.2)] hover:shadow-[0_20px_40px_-10px_rgba(0,100,255,0.4)] transition-all duration-500">
-                    <ProductImageSwiper 
-                      product={product}
-                      compareList={compareList}
-                      wishlist={wishlist}
-                      toggleCompare={toggleCompare}
-                      toggleWishlist={toggleWishlist}
-                      setQuickViewProduct={setQuickViewProduct}
-                      setSelectedSize={setSelectedSize}
-                      addToCart={addToCart}
-                    />
-                    <div className="mt-6 px-2 space-y-4">
-                      <div className="flex justify-between items-start" onClick={() => {
-                        setSelectedSize('');
-                        setQuickViewProduct(product);
-                        ReactGA.event({
-                          category: "Ecommerce",
-                          action: "view_item",
-                          label: product.name,
-                          value: product.price
-                        });
-                      }}>
-                        <div className="space-y-1"><h3 className="font-black uppercase tracking-tighter text-xl leading-tight text-white group-hover:text-[#4da6ff] drop-shadow-[0_0_10px_rgba(0,100,255,0.3)] transition-colors">{product.name}</h3><p className="text-[10px] text-[#0066ff] uppercase font-bold tracking-widest">{product.category}</p>
-                          {/* Star Rating Row */}
-                          {(() => {
-                            const ratingDetails = getProductRatingDetails(product.id);
-                            return (
-                              <div className="flex items-center gap-1.5 mt-1" title={`${ratingDetails.average.toFixed(1)} out of 5 stars (${ratingDetails.count} reviews)`}>
-                                <div className="flex items-center text-[#ffb800]">
-                                  {[1, 2, 3, 4, 5].map((star) => (
-                                    <Star
-                                      key={star}
-                                      size={10}
-                                      className={`${star <= Math.round(ratingDetails.average) ? 'fill-[#ffb800] text-[#ffb800]' : 'text-zinc-700 fill-none'}`}
-                                    />
-                                  ))}
-                                </div>
-                                <span className="text-[9px] font-mono font-black text-zinc-400">
-                                  {ratingDetails.average.toFixed(1)} ({ratingDetails.count})
-                                </span>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                        <div className="flex flex-col items-end">
-                          <span className="font-black text-xl heading-font tabular-nums text-[#3399ff] drop-shadow-[0_2px_15px_rgba(0,150,255,0.5)]">৳{product.price.toLocaleString()}</span>
-                          {product.originalPrice && product.originalPrice > product.price && (
-                            <span className="text-xs text-zinc-500 line-through font-bold">৳{product.originalPrice.toLocaleString()}</span>
-                          )}
-                        </div>
-                      </div>
-                      <StockProgressBar stock={product.stock} />
-                    </div>
-                  </TiltCard>
-                )) : (
-                  <div className="col-span-full py-20 text-center space-y-4">
-                    <p className="text-zinc-500 uppercase text-xs tracking-[0.3em]">No products found in this sector.</p>
-                    <button onClick={() => handleStoreNavigate('ALL', false)} className="text-[#0055ff] text-[10px] font-black uppercase border-b border-[#0055ff]">Reset Filters</button>
-                  </div>
-                )}
-              </div>
-            </section>
-          </div>
+          <StoreView 
+            socialSettings={socialSettings}
+            showRotateCue={showRotateCue}
+            heroImageIndex={heroImageIndex}
+            setHeroImageIndex={setHeroImageIndex}
+            isLiveEditMode={isLiveEditMode}
+            selectedLiveElement={selectedLiveElement}
+            setSelectedLiveElement={setSelectedLiveElement}
+            shopFilter={shopFilter}
+            handleStoreNavigate={handleStoreNavigate}
+            products={products}
+            filteredProducts={filteredProducts}
+            sortType={sortType}
+            setSortType={setSortType}
+            sizeFilter={sizeFilter}
+            setSizeFilter={setSizeFilter}
+            colorFilter={colorFilter}
+            setColorFilter={setColorFilter}
+            priceRange={priceRange}
+            setPriceRange={setPriceRange}
+            compareList={compareList}
+            wishlist={wishlist}
+            toggleCompare={toggleCompare}
+            toggleWishlist={toggleWishlist}
+            setQuickViewProduct={setQuickViewProduct}
+            setSelectedSize={setSelectedSize}
+            addToCart={addToCart}
+            getProductRatingDetails={getProductRatingDetails}
+            lookbookVideoRef={lookbookVideoRef}
+            videoLoadError={videoLoadError}
+            setVideoLoadError={setVideoLoadError}
+            videoSrc={videoSrc}
+            setVideoSrc={setVideoSrc}
+            videoErrorCount={videoErrorCount}
+            setVideoErrorCount={setVideoErrorCount}
+            fallbackVideos={fallbackVideos}
+            reviews={reviews}
+            onRequestRestockAlert={(product, size, color) => setRestockModalContext({ product, size, color })}
+          />
         )}
 
+
         {currentView === ViewState.WISHLIST && (
-          <div className="pt-40 max-w-7xl mx-auto px-6 pb-32 min-h-[85vh]">
-            <h1 className="text-4xl md:text-6xl font-black heading-font uppercase mb-12 italic tracking-tighter">My Wishlist</h1>
-            {wishlist.length === 0 ? (
-              <div className="text-center py-20 border border-zinc-800/50 bg-black/20">
-                <p className="text-zinc-500 uppercase text-sm tracking-widest font-black mb-6">Your wishlist is empty</p>
-                <button onClick={() => setCurrentView(ViewState.STORE)} className="px-8 py-4 bg-[#0055ff] text-white font-black uppercase text-[10px] tracking-widest hover:scale-105 transition-transform">
-                  Explore Products
-                </button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 md:gap-8 lg:gap-10">
-                {wishlist.map((product, index) => (
-                  <TiltCard 
-                    key={`wishlist-${product.id}`} 
-                    initial={{ opacity: 0, y: 30 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, margin: "-50px" }}
-                    transition={{ duration: 0.6, delay: (index % 4) * 0.1, ease: [0.16, 1, 0.3, 1] }}
-                    whileHover={{ y: -8, transition: { duration: 0.2 } }}
-                    className="group relative flex flex-col p-4 md:p-5 bg-[#010816] md:bg-gradient-to-b md:from-[#030b1c] md:to-[#01050e] border border-[#0033aa]/50 rounded-[2rem] shadow-[0_10px_30px_-10px_rgba(0,50,200,0.2)] hover:shadow-[0_20px_40px_-10px_rgba(0,100,255,0.4)] transition-all duration-500"
-                  >
-                    <ProductImageSwiper 
-                      product={product}
-                      compareList={compareList}
-                      wishlist={wishlist}
-                      toggleCompare={toggleCompare}
-                      toggleWishlist={toggleWishlist}
-                      setQuickViewProduct={setQuickViewProduct}
-                      setSelectedSize={setSelectedSize}
-                      addToCart={addToCart}
-                    />
-                    <div className="flex flex-col gap-2 flex-1 px-2">
-                      <div className="flex items-start justify-between">
-                        <span className="text-[9px] uppercase font-black text-[#0066ff] tracking-widest mt-1">{product.category}</span>
-                        <div className="flex flex-col items-end">
-                          <span className="font-black text-lg heading-font tabular-nums text-[#3399ff] drop-shadow-[0_2px_15px_rgba(0,150,255,0.5)]">৳{product.price.toLocaleString()}</span>
-                          {product.originalPrice && product.originalPrice > product.price && (
-                            <span className="text-[10px] text-zinc-500 line-through font-bold">৳{product.originalPrice.toLocaleString()}</span>
-                          )}
-                        </div>
-                      </div>
-                      <h3 className="font-black uppercase text-xs tracking-widest text-white leading-snug cursor-pointer group-hover:text-[#4da6ff] drop-shadow-[0_0_10px_rgba(0,100,255,0.3)] transition-colors" onClick={() => { setSelectedSize(''); setQuickViewProduct(product); }}>{product.name}</h3>
-                      {/* Star Rating Row */}
-                      {(() => {
-                        const ratingDetails = getProductRatingDetails(product.id);
-                        return (
-                          <div className="flex items-center gap-1.5 mt-1" title={`${ratingDetails.average.toFixed(1)} out of 5 stars (${ratingDetails.count} reviews)`}>
-                            <div className="flex items-center text-[#ffb800]">
-                              {[1, 2, 3, 4, 5].map((star) => (
-                                <Star
-                                  key={star}
-                                  size={9}
-                                  className={`${star <= Math.round(ratingDetails.average) ? 'fill-[#ffb800] text-[#ffb800]' : 'text-zinc-700 fill-none'}`}
-                                />
-                              ))}
-                            </div>
-                            <span className="text-[9px] font-mono font-black text-zinc-400">
-                              {ratingDetails.average.toFixed(1)} ({ratingDetails.count})
-                            </span>
-                          </div>
-                        );
-                      })()}
-                    </div>
-                    <StockProgressBar stock={product.stock} />
-                    
-                    {/* Prominent Mobile View Button */}
-                    <div className="mt-3 sm:hidden">
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedSize('');
-                          setQuickViewProduct(product);
-                          ReactGA.event({
-                            category: "Ecommerce",
-                            action: "view_item",
-                            label: product.name,
-                            value: product.price
-                          });
-                        }}
-                        className="w-full bg-gradient-to-r from-[#0055ff] to-[#0188ff] text-white py-2.5 px-4 text-[9px] font-black uppercase tracking-[0.2em] rounded-xl shadow-[0_5px_15px_rgba(0,85,255,0.4)] border border-[#80c0ff] flex items-center justify-center gap-2 active:scale-95 transition-all"
-                      >
-                        <Eye size={12} />
-                        View Product
-                      </button>
-                    </div>
-                    
-                    <button onClick={() => toggleWishlist(product)} className="w-full mt-4 py-3 bg-gradient-to-r from-rose-900/40 to-rose-900/20 text-rose-400 border border-rose-500/30 hover:bg-rose-600 hover:text-white font-black uppercase text-[9px] tracking-widest transition-all rounded-full shadow-[0_5px_15px_rgba(225,29,72,0.2)]">
-                      Remove
-                    </button>
-                  </TiltCard>
-                ))}
-              </div>
-            )}
-          </div>
+          <WishlistView
+            wishlist={wishlist}
+            setCurrentView={setCurrentView}
+            compareList={compareList}
+            toggleCompare={toggleCompare}
+            toggleWishlist={toggleWishlist}
+            setQuickViewProduct={setQuickViewProduct}
+            setSelectedSize={setSelectedSize}
+            addToCart={addToCart}
+            getProductRatingDetails={getProductRatingDetails}
+            onRequestRestockAlert={(product, size, color) => setRestockModalContext({ product, size, color })}
+          />
         )}
 
         {currentView === ViewState.SUPPORT && (
-          <div className="pt-40 max-w-4xl mx-auto px-6 pb-20 min-h-[85vh]">
-            {/* Header section */}
-            <div className="space-y-4 text-center max-w-2xl mx-auto mb-12">
-              <h2 className="text-5xl md:text-7xl font-black uppercase heading-font italic tracking-tighter leading-none text-white">
-                SUPPORT_CENTRAL
-              </h2>
-              <div className="h-1 w-20 bg-[#0055ff] mx-auto opacity-80" />
-              <p className="text-[10px] md:text-xs font-mono uppercase tracking-[0.3em] text-[#0055ff]">
-                Frequently Asked Questions & Operational terminals
-              </p>
-            </div>
-
-            {/* Accordion List */}
-            <div className="space-y-4">
-              {['Shipping', 'Returns', 'Sizing', 'Track Order', 'Contact', 'Preview'].map((topic, idx) => {
-                const isOpen = openSupportAccordion === topic;
-                const serial = String(idx + 1).padStart(2, '0');
-                return (
-                  <div 
-                    key={topic} 
-                    className={`border transition-all duration-300 rounded-lg overflow-hidden ${
-                      isOpen 
-                        ? 'border-[#0055ff] bg-zinc-900/40 shadow-[0_10px_30px_rgba(0,85,255,0.08)]' 
-                        : 'border-zinc-800 bg-zinc-950/20 hover:border-zinc-700/80 hover:bg-zinc-900/10'
-                    }`}
-                  >
-                    {/* Header trigger */}
-                    <button
-                      onClick={() => setOpenSupportAccordion(isOpen ? null : topic)}
-                      className="w-full flex items-center justify-between p-6 text-left cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center gap-6">
-                        <span className="text-xs font-mono font-bold text-zinc-650">
-                          [{serial}]
-                        </span>
-                        <span className="text-[14px] md:text-lg font-black uppercase tracking-wider text-white hover:text-[#0055ff] transition-colors">
-                          {topic === 'Preview' ? 'Virtual Customizer Lab (Preview)' : topic}
-                        </span>
-                      </div>
-                      
-                      <div className="flex items-center gap-4">
-                        <span className="hidden md:inline text-[9px] font-mono font-bold text-zinc-500 uppercase tracking-widest">
-                          {isOpen ? 'COLLAPSE' : 'EXPAND'}
-                        </span>
-                        <div className={`w-8 h-8 flex items-center justify-center rounded-full border border-zinc-800 bg-black/40 transition-colors ${
-                          isOpen ? 'border-[#0055ff]/50' : ''
-                        }`}>
-                          <motion.svg
-                            animate={{ rotate: isOpen ? 180 : 0 }}
-                            transition={{ duration: 0.2, ease: 'easeOut' }}
-                            className={`w-4 h-4 transition-colors ${isOpen ? 'text-[#0055ff]' : 'text-zinc-500'}`}
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                            strokeWidth={2.5}
-                          >
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
-                          </motion.svg>
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* Inline Content container */}
-                    <AnimatePresence initial={false}>
-                      {isOpen && (
-                        <motion.div
-                          initial={{ height: 0, opacity: 0 }}
-                          animate={{ height: 'auto', opacity: 1 }}
-                          exit={{ height: 0, opacity: 0 }}
-                          transition={{ duration: 0.3, ease: 'easeInOut' }}
-                          className="overflow-hidden bg-black/40 border-t border-zinc-900"
-                        >
-                          <div className="p-8">
-                            {renderSupportContent(topic)}
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <SupportView
+            openSupportAccordion={openSupportAccordion}
+            setOpenSupportAccordion={setOpenSupportAccordion}
+            products={products}
+            customizerProduct={customizerProduct}
+            setCustomizerProduct={setCustomizerProduct}
+            customizerColor={customizerColor}
+            setCustomizerColor={setCustomizerColor}
+            customizerGraphic={customizerGraphic}
+            setCustomizerGraphic={setCustomizerGraphic}
+            customizerText={customizerText}
+            setCustomizerText={setCustomizerText}
+            customizerTextColor={customizerTextColor}
+            setCustomizerTextColor={setCustomizerTextColor}
+            customizerPrintPosition={customizerPrintPosition}
+            setCustomizerPrintPosition={setCustomizerPrintPosition}
+            customizerActiveScale={customizerActiveScale}
+            setCustomizerActiveScale={setCustomizerActiveScale}
+            showToast={showToast}
+            customerInfo={customerInfo}
+            setCurrentView={setCurrentView}
+            setIsChatOpen={setIsChatOpen}
+            onQuickTrackOrder={(orderId: string) => {
+              const cleanId = orderId.replace(/^#/, '').trim();
+              if (!cleanId) return;
+              setQuickTrackRequest((prev) => ({ id: cleanId, seq: (prev?.seq || 0) + 1 }));
+              window.location.hash = `track=${encodeURIComponent(cleanId)}`;
+              setCurrentView(ViewState.TRACK_ORDER);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
         )}
 
         {currentView === ViewState.CUSTOMER_LOGIN && (
-          <div className="pt-20">
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white font-black uppercase text-xs tracking-widest">Initialising Terminal...</div>}>
-              <CustomerPortal onLoginSuccess={(user) => {
-                const existing = customers.find(c => c.email.toLowerCase() === user.email.toLowerCase());
-                const resolvedName = existing ? existing.name : user.name;
-                
-                setCustomerInfo(prev => ({ 
-                  ...prev, 
-                  name: resolvedName, 
-                  email: user.email,
-                  ...(existing ? {
-                    phone: existing.phone || '',
-                    address: existing.address || '',
-                    city: existing.city || '',
-                    zip: existing.zip || '',
-                    notes: existing.notes || '',
-                    profileImage: existing.profileImage || '',
-                  } : {})
-                }));
-                
-                // Ensure user is added to customers state if new
-                setCustomers(prev => {
-                  if (existing) {
-                    return prev.map(c => c.id === existing.id ? { ...c, lastSeen: new Date().toISOString() } : c);
-                  } else {
-                    return [...prev, {
-                      id: Math.random().toString(36).substr(2, 9),
-                      name: resolvedName,
-                      email: user.email,
-                      totalSpent: 0,
-                      orders: 0,
-                      lastSeen: new Date().toISOString()
-                    }];
-                  }
-                });
-
-                setCurrentView(ViewState.CUSTOMER_PROFILE);
-                window.scrollTo(0, 0);
-              }} />
-            </Suspense>
-          </div>
+          <CustomerLoginView 
+            customers={customers}
+            setCustomers={setCustomers}
+            setCustomerInfo={setCustomerInfo}
+            setCurrentView={setCurrentView}
+          />
         )}
 
         {currentView === ViewState.CUSTOMER_PROFILE && customerInfo?.email && (
           <div className="pt-20">
-            <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-white font-black uppercase text-xs tracking-widest">Accessing Profile...</div>}>
+            <Suspense fallback={<div className="min-h-screen flex items-center justify-center text-zinc-900 dark:text-white font-semibold uppercase text-xs tracking-widest">Loading Profile...</div>}>
               <CustomerProfile 
                 customerInfo={customerInfo}
                 orders={orders}
                 products={products}
                 onNavigateBack={() => { setCurrentView(ViewState.STORE); window.scrollTo(0, 0); }}
-                isDarkMode={true}
+                isDarkMode={isDark}
                 onUpdateCustomerInfo={(updatedData: any) => {
                   setCustomerInfo(prev => ({ ...prev, ...updatedData }));
                 }}
@@ -3984,6 +2565,8 @@ function AppContent() {
                   setCurrentView(ViewState.ORDER_PREVIEW);
                   window.scrollTo(0, 0);
                 }}
+                onReorderOrder={handleReorderOrder}
+                onReorderItem={handleReorderItem}
               />
             </Suspense>
           </div>
@@ -3992,6 +2575,8 @@ function AppContent() {
         {currentView === ViewState.TRACK_ORDER && (
           <div className="pt-20">
             <OrderTracking 
+              orders={orders}
+              quickTrackRequest={quickTrackRequest}
               onNavigateBack={() => { setCurrentView(ViewState.STORE); window.scrollTo(0, 0); }} 
               onOpenSmartPreview={(order: Order) => {
                 setPreviewOrder(order);
@@ -4104,206 +2689,117 @@ function AppContent() {
 
         {currentView === ViewState.ORDER_PREVIEW && previewOrder && (
           <SmartOrderPreview 
-            order={previewOrder}
+            order={orders.find(o => o.id === previewOrder.id) || previewOrder}
             products={products}
-            isDarkMode={true}
+            isDarkMode={isDark}
+            isAdmin={Boolean(adminUser)}
+            adminUsername={adminUser?.username || firebaseAuthUser?.email || 'Admin'}
             onNavigateBack={() => {
               setCurrentView(previewOrderBackView);
               window.scrollTo(0, 0);
             }}
             onCopySuccess={() => showToast('Trace ID Copied')}
+            onToast={showToast}
+            onInternalNotesSaved={(orderId, internalNotes, updatedAt, updatedBy) => {
+              setOrders(prev =>
+                prev.map(o =>
+                  o.id === orderId
+                    ? {
+                        ...o,
+                        internalNotes,
+                        internalNotesUpdatedAt: updatedAt,
+                        internalNotesUpdatedBy: updatedBy
+                      }
+                    : o
+                )
+              );
+              setPreviewOrder(prev =>
+                prev && prev.id === orderId
+                  ? {
+                      ...prev,
+                      internalNotes,
+                      internalNotesUpdatedAt: updatedAt,
+                      internalNotesUpdatedBy: updatedBy
+                    }
+                  : prev
+              );
+              if (adminUser) {
+                setAdminLogs(p => [
+                  {
+                    id: Math.random().toString(36).substr(2, 9),
+                    timestamp: new Date().toLocaleTimeString(),
+                    user: adminUser.username,
+                    action: `ORDER_INTERNAL_NOTES_UPDATE: #${orderId}`,
+                    role: adminUser.role,
+                    details: {
+                      field: 'internalNotes',
+                      newValue: internalNotes.slice(0, 120),
+                      entityId: orderId
+                    }
+                  },
+                  ...p
+                ]);
+              }
+            }}
           />
         )}
       </main>
 
       {/* Search Drawer */}
-      {isSearchOpen && (
-        <div className="fixed inset-0 z-[100] flex justify-center items-start pt-20">
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm animate-in fade-in duration-300" onClick={() => setIsSearchOpen(false)}></div>
-          <div className="relative w-full max-w-2xl bg-[#0a0a0a] border border-zinc-800 flex flex-col p-6 animate-in slide-in-from-top-4 duration-300">
-            <div className="relative">
-              <input 
-                type="text" 
-                autoFocus
-                placeholder="SEARCH_CATALOG" 
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && searchQuery.trim().length >= 2) {
-                    addRecentSearch(searchQuery);
-                  }
-                }}
-                className="w-full bg-zinc-900/50 border border-zinc-800 px-6 py-4 text-sm font-bold text-white outline-none focus:border-[#0055ff] transition-all placeholder:opacity-40"
-              />
-              <svg xmlns="http://www.w3.org/2000/svg" className="absolute right-4 top-1/2 -translate-y-1/2 w-5 h-5 text-zinc-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-            </div>
-            
-            {searchQuery.length === 0 && recentSearches.length > 0 && (
-              <div className="mt-4 pt-4 border-t border-zinc-800">
-                <div className="flex justify-between items-center mb-3">
-                  <span className="text-xs font-black text-zinc-500 uppercase tracking-wider">Recent Searches</span>
-                  <button 
-                    onClick={clearAllRecentSearches}
-                    className="text-[10px] text-zinc-500 hover:text-rose-500 font-bold uppercase tracking-wider transition-colors"
-                  >
-                    Clear All
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {recentSearches.map((term, idx) => (
-                    <div 
-                      key={`recent-search-${idx}`}
-                      onClick={() => setSearchQuery(term)}
-                      className="group flex items-center gap-2 bg-zinc-900 border border-zinc-800 px-3 py-1.5 rounded-sm hover:border-[#0055ff] hover:bg-zinc-950/80 cursor-pointer transition-all"
-                    >
-                      <span className="text-xs font-black text-zinc-300 group-hover:text-[#0055ff] transition-colors uppercase">{term}</span>
-                      <button 
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          clearRecentSearch(term);
-                        }}
-                        className="text-zinc-600 hover:text-rose-500 p-0.5"
-                        title="Remove"
-                      >
-                        <X size={10} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {searchQuery.length > 0 && (
-              <div className="mt-4 max-h-[60vh] overflow-y-auto no-scrollbar space-y-4 pt-4 border-t border-zinc-800">
-                {products.filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.tags?.some(t => t.toLowerCase().includes(searchQuery.toLowerCase()))).length > 0 ? (
-                  products.filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.tags?.some(t => t.toLowerCase().includes(searchQuery.toLowerCase()))).map(product => (
-                    <div 
-                      key={product.id} 
-                      className="flex items-center gap-4 cursor-pointer hover:bg-white/5 p-2 transition-colors border border-transparent hover:border-zinc-800"
-                      onClick={() => {
-                        addRecentSearch(searchQuery);
-                        setSelectedProduct(product);
-                        setIsSearchOpen(false);
-                      }}
-                    >
-                      <div className="relative w-16 h-16 shrink-0">
-                        <img loading="lazy" src={product.images?.[0] || 'https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800'} alt={product.name} className={`w-full h-full object-cover bg-zinc-900 ${product.stock <= 0 ? 'opacity-30' : ''}`} />
-                        {product.stock <= 0 && <div className="absolute inset-0 flex items-center justify-center bg-black/40 shadow-[inset_0_0_10px_rgba(0,0,0,0.5)]"><span className="text-[7px] font-black text-white uppercase tracking-tighter bg-black/60 px-1">Sold Out</span></div>}
-                      </div>
-                      <div>
-                        <h4 className={`text-sm font-bold ${product.stock <= 0 ? 'text-zinc-500' : 'text-white'}`}>{product.name}</h4>
-                        <div className="flex flex-wrap items-center gap-2 mt-1">
-                          <p className="text-xs text-[#0055ff] font-black">৳{product.price.toLocaleString()}</p>
-                          {product.originalPrice && product.originalPrice > product.price && (
-                            <p className="text-[10px] text-zinc-500 line-through font-bold">৳{product.originalPrice.toLocaleString()}</p>
-                          )}
-                          {product.stock <= 0 && <span className="text-[8px] font-black text-rose-500 uppercase tracking-widest border border-rose-500/30 px-1">Out of Stock</span>}
-                        </div>
-                      </div>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); toggleCompare(product); }}
-                        className={`ml-auto w-8 h-8 rounded-full transition-all flex items-center justify-center border ${compareList.find(p => p.id === product.id) ? 'bg-[#0055ff] border-[#0055ff] text-white shadow-[0_0_10px_rgba(0,85,255,0.4)]' : 'border-zinc-800 text-zinc-500 hover:text-white hover:border-zinc-600'}`}
-                        title="Compare Product"
-                      >
-                        <ArrowRightLeft size={12} />
-                      </button>
-                      <button 
-                        onClick={(e) => { e.stopPropagation(); toggleWishlist(product); }}
-                        className={`absolute relative mr-2 z-20 w-8 h-8 rounded-full flex items-center justify-center transition-all ${wishlist.some(p => p.id === product.id) ? 'bg-rose-500 text-white shadow-[0_0_15px_rgba(244,63,94,0.6)] border border-rose-400/30' : 'bg-black/40 backdrop-blur-md text-zinc-400 hover:text-rose-400 border border-white/10'}`}
-                        title={wishlist.some(p => p.id === product.id) ? "Remove from Wishlist" : "Add to Wishlist"}
-                      >
-                        <Heart size={14} className={wishlist.some(p => p.id === product.id) ? "fill-current" : ""} />
-                      </button>
-                    </div>
-                  ))
-                ) : (
-                  <p className="text-xs text-zinc-500 uppercase font-black text-center py-10">No matches found.</p>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <SearchDrawer 
+        isSearchOpen={isSearchOpen}
+        setIsSearchOpen={setIsSearchOpen}
+        searchQuery={searchQuery}
+        setSearchQuery={setSearchQuery}
+        addRecentSearch={addRecentSearch}
+        recentSearches={recentSearches}
+        clearAllRecentSearches={clearAllRecentSearches}
+        clearRecentSearch={clearRecentSearch}
+        products={products}
+        setSelectedProduct={setSelectedProduct}
+        compareList={compareList}
+        toggleCompare={toggleCompare}
+        wishlist={wishlist}
+        toggleWishlist={toggleWishlist}
+      />
 
       {/* Cart Drawer */}
-      {isCartOpen && (
-        <div className="fixed inset-0 z-[100] flex justify-end">
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-sm animate-in fade-in duration-300" onClick={() => setIsCartOpen(false)}></div>
-          <div className="relative w-full max-w-md bg-[#0a0a0a] h-full shadow-2xl border-l border-zinc-800 flex flex-col p-8 space-y-8 animate-in slide-in-from-right duration-300">
-            <div className="flex justify-between items-center z-10">
-              <h2 className="text-2xl font-black heading-font uppercase">Your_Vault</h2>
-              <button onClick={() => setIsCartOpen(false)} className="text-zinc-500 hover:text-white transition-colors">
-                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-              </button>
-            </div>
-            <div className="flex-1 overflow-y-auto space-y-6">
-              {cart.map(item => (
-                <div key={`${item.id}-${item.selectedSize}-${item.selectedColor}`} className="flex gap-4 p-4 border border-zinc-800 bg-zinc-900/50">
-                  <div className="w-20 h-24 bg-black border border-zinc-800"><img loading="lazy" src={item.images[0]} className="w-full h-full object-cover grayscale" alt="" referrerPolicy="no-referrer" /></div>
-                  <div className="flex-1 flex flex-col justify-between">
-                    <div>
-                      <h4 className="text-xs font-black uppercase">{item.name}</h4>
-                      <p className="text-[9px] text-zinc-500 font-black uppercase">Size: {item.selectedSize}{item.selectedColor ? ` | Color: ${item.selectedColor}` : ''}</p>
-                    </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-black">৳{(item.price * item.quantity).toLocaleString()}</span>
-                      <button onClick={() => removeFromCart(item.id, item.selectedSize, item.selectedColor)} className="text-[10px] text-rose-500 font-black">REMOVE</button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-              {cart.length === 0 && (
-                <div className="flex flex-col items-center justify-center h-screen space-y-6">
-                  <div className="w-24 h-24 bg-zinc-900 border border-zinc-800 flex items-center justify-center relative">
-                    <svg xmlns="http://www.w3.org/2000/svg" className="w-10 h-10 text-zinc-700" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z" />
-                    </svg>
-                    <div className="absolute -top-1 -right-1 w-3 h-3 bg-[#0055ff] rounded-none animate-ping"></div>
-                  </div>
-                  <div className="text-center space-y-2">
-                    <h3 className="text-sm font-black uppercase tracking-widest text-[#0055ff]">Your vault is empty</h3>
-                    <p className="text-[10px] text-zinc-500 uppercase tracking-tighter max-w-[200px] mx-auto leading-relaxed">It looks like you haven't added anything to your collection yet.</p>
-                  </div>
-                  <button 
-                    onClick={() => setIsCartOpen(false)}
-                    className="bg-white text-black text-[10px] font-black uppercase px-8 py-4 tracking-[0.3em] hover:bg-[#0055ff] hover:text-white transition-all transform hover:scale-105 active:scale-95"
-                  >
-                    Start Exploring
-                  </button>
-                </div>
-              )}
-            </div>
-            <div className="border-t border-zinc-800 pt-8 space-y-6">
-              <div className="flex justify-between items-end"><span className="text-[10px] text-zinc-500 uppercase">Subtotal</span><span className="text-3xl font-black">৳{cartTotal.toLocaleString()}</span></div>
-              <button 
-                onClick={() => { 
-                  if(cart.length > 0) {
-                    setCheckoutErrors({});
-                    setIsCheckoutOpen(true);
-                  }
-                }} 
-                className="w-full py-5 bg-[#0055ff] text-white text-[10px] font-black uppercase tracking-[0.4em] disabled:opacity-50"
-                disabled={cart.length === 0}
-              >
-                Proceed_To_Checkout
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <CartDrawer 
+        isCartOpen={isCartOpen}
+        setIsCartOpen={setIsCartOpen}
+        cart={cart}
+        removeFromCart={removeFromCart}
+        cartTotal={cartTotal}
+        setIsCheckoutOpen={setIsCheckoutOpen}
+        setCheckoutErrors={setCheckoutErrors}
+      />
 
       {/* Checkout Modal */}
       {isCheckoutOpen && (
-        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-3 sm:p-4">
           <div className="absolute inset-0 bg-black/95 backdrop-blur-xl" onClick={() => {
             if (!orderComplete) {
               setIsCheckoutOpen(false);
               setCheckoutErrors({});
             }
           }}></div>
-          <div className="relative w-full max-w-2xl bg-[#0d0d0d] border border-zinc-800 p-8 md:p-12 shadow-2xl animate-in zoom-in-95 duration-300 max-h-[90vh] overflow-y-auto">
+          <div className="relative w-full max-w-2xl bg-[#0d0d0d] border border-zinc-800 p-5 sm:p-8 md:p-12 pb-safe shadow-2xl animate-in zoom-in-95 duration-300 max-h-[90dvh] overflow-y-auto">
+            <button
+              type="button"
+              onClick={() => {
+                if (orderComplete) {
+                  resetCheckoutAndCart();
+                } else {
+                  setIsCheckoutOpen(false);
+                  setCheckoutErrors({});
+                }
+              }}
+              aria-label="Close checkout"
+              title="Close checkout"
+              className="absolute top-4 right-4 md:top-7 md:right-7 z-20 w-11 h-11 inline-flex items-center justify-center bg-zinc-900/90 border border-zinc-800 text-zinc-400 hover:text-white hover:border-[#0055ff] hover:bg-zinc-900 transition-all cursor-pointer"
+            >
+              <X size={18} />
+            </button>
             {orderComplete ? (
               <div className="text-center py-20 space-y-6 animate-in fade-in zoom-in duration-700">
                 <div className="w-20 h-20 bg-[#0055ff] rounded-none flex items-center justify-center mx-auto shadow-[0_0_30px_rgba(0,85,255,0.4)]">
@@ -4375,7 +2871,7 @@ function AppContent() {
             ) : (
               <div className="space-y-10">
                 <header className="space-y-4">
-                  <div>
+                  <div className="pr-12">
                     <h2 className="text-3xl font-black heading-font uppercase">STREET THREADX CHECKOUT</h2>
                     <p className="text-[9px] text-[#0055ff] font-black uppercase tracking-widest">Complete Logistics Calibration</p>
                   </div>
@@ -4410,7 +2906,7 @@ function AppContent() {
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                         <div className="space-y-1">
                           <label className="text-[9px] font-black uppercase text-zinc-500">Full_Name</label>
-                          <input id="checkout-name" type="text" value={customerInfo.name} onChange={e => handleCustomerInfoChange('name', e.target.value)} className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${checkoutErrors.name ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="Full Name" />
+                          <input id="checkout-name" type="text" value={customerInfo.name} onChange={e => handleCustomerInfoChange('name', e.target.value)} className={`w-full min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${checkoutErrors.name ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="Full Name" />
                           {checkoutErrors.name && <p className="text-[8px] text-rose-500 font-black uppercase tracking-tighter">{checkoutErrors.name}</p>}
                         </div>
                         <div className="space-y-1">
@@ -4420,7 +2916,7 @@ function AppContent() {
                             type="tel" 
                             value={customerInfo.phone} 
                             onChange={e => handleCustomerInfoChange('phone', e.target.value)} 
-                            className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${checkoutErrors.phone ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} 
+                            className={`w-full min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${checkoutErrors.phone ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} 
                             placeholder="+8801XXXXXXXXX" 
                           />
                           {checkoutErrors.phone && <p className="text-[8px] text-rose-500 font-black uppercase tracking-tighter">{checkoutErrors.phone}</p>}
@@ -4436,7 +2932,7 @@ function AppContent() {
                             type="email" 
                             value={customerInfo.email} 
                             onChange={e => handleCustomerInfoChange('email', e.target.value)}
-                            className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${
+                            className={`w-full min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${
                                 checkoutErrors.email 
                                   ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' 
                                   : 'border-zinc-800 focus:border-[#0055ff]'
@@ -4450,26 +2946,26 @@ function AppContent() {
                         <div className="space-y-4">
                           <div className="space-y-1">
                             <label className="text-[9px] font-black uppercase text-zinc-500">Shipping_Address</label>
-                            <textarea id="checkout-address" value={customerInfo.address} onChange={e => handleCustomerInfoChange('address', e.target.value)} className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all min-h-[80px] ${checkoutErrors.address ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="Town/ Village, Thana, District" />
+                            <textarea id="checkout-address" value={customerInfo.address} onChange={e => handleCustomerInfoChange('address', e.target.value)} className={`w-full bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all min-h-[80px] ${checkoutErrors.address ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="Town/ Village, Thana, District" />
                             {checkoutErrors.address && <p className="text-[8px] text-rose-500 font-black uppercase tracking-tighter">{checkoutErrors.address}</p>}
                           </div>
                           <div className="space-y-2">
-                            <label className="flex items-center gap-2 cursor-pointer group">
+                            <label className="flex items-center gap-2 min-h-[36px] cursor-pointer group">
                               <input 
                                 type="checkbox" 
                                 checked={customerInfo.isBillingSame}
                                 onChange={e => handleCustomerInfoChange('isBillingSame', e.target.checked)}
                                 className="hidden"
                               />
-                              <div className={`w-3.5 h-3.5 border flex items-center justify-center transition-all ${customerInfo.isBillingSame ? 'bg-[#0055ff] border-[#0055ff]' : 'border-zinc-700'}`}>
+                              <div className={`w-4 h-4 border flex items-center justify-center transition-all ${customerInfo.isBillingSame ? 'bg-[#0055ff] border-[#0055ff]' : 'border-zinc-700'}`}>
                                 {customerInfo.isBillingSame && <svg className="w-2.5 h-2.5 text-black" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={4} d="M5 13l4 4L19 7"/></svg>}
                               </div>
-                              <span className="text-[8px] font-black uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300 transition-colors">Same as Shipping</span>
+                              <span className="text-[9px] font-black uppercase tracking-wider text-zinc-500 group-hover:text-zinc-300 transition-colors">Same as Shipping</span>
                             </label>
                             {!customerInfo.isBillingSame && (
                               <div className="space-y-1 animate-in slide-in-from-top-1 duration-200">
                                 <label className="text-[9px] font-black uppercase text-zinc-500">Billing_Address</label>
-                                <textarea id="checkout-billing" value={customerInfo.billingAddress} onChange={e => handleCustomerInfoChange('billingAddress', e.target.value)} className={`w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[80px]`} placeholder="BILLING ADDRESS..." />
+                                <textarea id="checkout-billing" value={customerInfo.billingAddress} onChange={e => handleCustomerInfoChange('billingAddress', e.target.value)} className={`w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-base sm:text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[80px]`} placeholder="BILLING ADDRESS..." />
                               </div>
                             )}
                           </div>
@@ -4478,12 +2974,12 @@ function AppContent() {
                           <div className="grid grid-cols-2 gap-4">
                             <div className="space-y-1">
                               <label className="text-[9px] font-black uppercase text-zinc-500">City</label>
-                              <input id="checkout-city" type="text" value={customerInfo.city} onChange={e => handleCustomerInfoChange('city', e.target.value)} className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${checkoutErrors.city ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="CITY" />
+                              <input id="checkout-city" type="text" value={customerInfo.city} onChange={e => handleCustomerInfoChange('city', e.target.value)} className={`w-full min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${checkoutErrors.city ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="CITY" />
                               {checkoutErrors.city && <p className="text-[8px] text-rose-500 font-black uppercase tracking-tighter">{checkoutErrors.city}</p>}
                             </div>
                             <div className="space-y-1">
                               <label className="text-[9px] font-black uppercase text-zinc-500">ZIP / Postcode</label>
-                              <input id="checkout-zip" type="text" value={customerInfo.zip || ''} onChange={e => handleCustomerInfoChange('zip', e.target.value)} className={`w-full bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${checkoutErrors.zip ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="XXXX" />
+                              <input id="checkout-zip" type="text" value={customerInfo.zip || ''} onChange={e => handleCustomerInfoChange('zip', e.target.value)} className={`w-full min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${checkoutErrors.zip ? 'border-rose-500 shadow-[0_0_10px_rgba(244,63,94,0.3)]' : 'border-zinc-800 focus:border-[#0055ff]'}`} placeholder="XXXX" />
                               {checkoutErrors.zip && <p className="text-[8px] text-rose-500 font-black uppercase tracking-tighter">{checkoutErrors.zip}</p>}
                             </div>
                           </div>
@@ -4493,7 +2989,7 @@ function AppContent() {
                               id="checkout-notes" 
                               value={customerInfo.notes} 
                               onChange={e => handleCustomerInfoChange('notes', e.target.value)} 
-                              className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[60px]" 
+                              className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-base sm:text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[60px]" 
                               placeholder="Gate codes, landmarks, gift messages..." 
                             />
                           </div>
@@ -4506,7 +3002,7 @@ function AppContent() {
                               id="checkout-delivery-instructions" 
                               value={customerInfo.deliveryInstructions} 
                               onChange={e => handleCustomerInfoChange('deliveryInstructions', e.target.value)} 
-                              className="w-full bg-[#0055ff]/5 border border-[#0055ff]/20 px-4 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[60px]" 
+                              className="w-full bg-[#0055ff]/5 border border-[#0055ff]/20 px-4 py-3 text-base sm:text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all min-h-[60px]" 
                               placeholder="E.g. Call before delivery, leave with guard, specific landmark..." 
                             />
                           </div>
@@ -4773,7 +3269,7 @@ function AppContent() {
                                   <div className="space-y-1">
                                     <p className="font-black text-rose-500 uppercase tracking-wider mb-2">Partial Delivery Advance Required</p>
                                     <p>For custom streetwear pieces, we require a <span className="text-white font-bold">৳150 Delivery Advance</span> to confirm your order.</p>
-                                    <p className="pt-2">1. Send <strong className="text-white">৳150</strong> to any Merchant number above.</p>
+                                    <p className="pt-2">1. Send <strong className="text-white">৳150</strong> to 01929667716.</p>
                                     <p>2. Enter the TrxID below to verify.</p>
                                   </div>
 
@@ -4982,13 +3478,13 @@ function AppContent() {
                                   type="text" 
                                   value={discountInput}
                                   onChange={e => setDiscountInput(e.target.value)}
-                                  className={`flex-1 bg-zinc-900/50 border px-4 py-3 text-xs font-bold text-white outline-none transition-all ${discountError && discountError !== 'EMPTY' ? 'border-rose-500/80 shadow-[0_0_10px_rgba(244,63,94,0.15)] bg-rose-950/10' : 'border-zinc-800 focus:border-[#0055ff]'}`}
+                                  className={`flex-1 min-h-[44px] bg-zinc-900/50 border px-4 py-3 text-base sm:text-xs font-bold text-white outline-none transition-all ${discountError && discountError !== 'EMPTY' ? 'border-rose-500/80 shadow-[0_0_10px_rgba(244,63,94,0.15)] bg-rose-950/10' : 'border-zinc-800 focus:border-[#0055ff]'}`}
                                   placeholder="ENTER_CODE"
                                 />
                                 <button 
                                   type="button"
                                   onClick={handleApplyDiscount}
-                                  className="px-6 py-3 bg-zinc-800 text-white text-[10px] font-black uppercase hover:bg-zinc-700 transition-all border border-zinc-700 active:scale-95 transition-all"
+                                  className="min-h-[44px] px-6 py-3 bg-zinc-800 text-white text-[10px] font-black uppercase hover:bg-zinc-700 transition-all border border-zinc-700 active:scale-95 cursor-pointer"
                                 >
                                   Apply
                                 </button>
@@ -5082,11 +3578,11 @@ function AppContent() {
                     </div>
                   )}
 
-                  <div className="flex gap-4 pt-4">
+                  <div className="flex gap-3 sm:gap-4 pt-4">
                     {checkoutStep > 1 && (
-                      <button type="button" onClick={() => setCheckoutStep(prev => prev - 1)} className="w-1/3 py-5 bg-zinc-900 text-white text-[11px] font-black uppercase tracking-[0.2em] hover:bg-zinc-800 transition-all border border-zinc-800">Back</button>
+                      <button type="button" onClick={() => setCheckoutStep(prev => prev - 1)} className="w-1/3 min-h-[48px] py-4 bg-zinc-900 text-white text-[11px] font-black uppercase tracking-[0.2em] hover:bg-zinc-800 transition-all border border-zinc-800 cursor-pointer">Back</button>
                     )}
-                    <button type="submit" disabled={isProcessingPayment} className="flex-1 py-5 bg-white text-black text-[11px] font-black uppercase tracking-[0.4em] hover:bg-[#0055ff] hover:text-white transition-all disabled:opacity-50">
+                    <button type="submit" disabled={isProcessingPayment} className="flex-1 min-h-[48px] py-4 bg-white text-black text-[11px] font-black uppercase tracking-[0.3em] sm:tracking-[0.4em] hover:bg-[#0055ff] hover:text-white transition-all disabled:opacity-50 cursor-pointer">
                       {isProcessingPayment ? 'Processing_Secure_Link...' : (checkoutStep === 3 ? 'Submit_Order_Archive' : 'Continue_Relay')}
                     </button>
                   </div>
@@ -5101,12 +3597,12 @@ function AppContent() {
       {selectedProduct && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-0 md:p-6 lg:p-10">
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { setSelectedProduct(null); setSelectedImageIndex(0); setZoomStyle({}); }}></div>
-          <div className="relative w-full max-w-[1500px] h-full max-h-[100vh] md:max-h-[95vh] bg-[#0A192F] text-gray-100 overflow-hidden flex flex-col md:rounded-xl shadow-2xl font-sans border border-[#1C3A6E]/30">
+          <div className="relative w-full max-w-[1500px] h-[100dvh] md:h-auto md:max-h-[92dvh] bg-[#0A192F] text-gray-100 overflow-hidden flex flex-col md:rounded-xl shadow-2xl font-sans border border-[#1C3A6E]/30 pb-safe md:pb-0">
             
             {/* Header with close button */}
             <div className="flex justify-between items-center p-3 md:p-4 border-b border-[#1C3A6E] bg-[#071324] shrink-0">
               <div className="font-bold text-xl tracking-tighter uppercase text-white">STREET<span className="text-[#4da6ff]">THREADX</span></div>
-              <button onClick={() => { setSelectedProduct(null); setSelectedImageIndex(0); setZoomStyle({}); }} className="text-gray-400 hover:text-white transition-colors p-2 rounded-full hover:bg-[#152B4E]">
+              <button type="button" onClick={() => { setSelectedProduct(null); setSelectedImageIndex(0); setZoomStyle({}); }} aria-label="Close product details" className="w-11 h-11 flex items-center justify-center text-gray-400 hover:text-white transition-colors rounded-full hover:bg-[#152B4E] cursor-pointer">
                 <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
                 </svg>
@@ -5175,15 +3671,35 @@ function AppContent() {
                   </div>
                 </div>
 
-                {/* Price */}
-                <div className="flex items-baseline gap-3 py-1">
-                  <div className="flex items-start gap-1">
-                    <span className="text-sm mt-1.5 text-gray-300 font-medium">৳</span>
-                    <span className="text-3xl font-medium text-white">{selectedProduct.price.toLocaleString()}</span>
+                {/* Price & Notify Me Trigger */}
+                <div className="flex flex-wrap items-center justify-between gap-3 py-1">
+                  <div className="flex items-baseline gap-3">
+                    <div className="flex items-start gap-1">
+                      <span className="text-sm mt-1.5 text-gray-300 font-medium">৳</span>
+                      <span className="text-3xl font-medium text-white tabular-nums">{selectedProduct.price.toLocaleString()}</span>
+                    </div>
+                    {selectedProduct.originalPrice && selectedProduct.originalPrice > selectedProduct.price && (
+                      <span className="text-lg text-zinc-500 line-through font-bold tabular-nums">৳{selectedProduct.originalPrice.toLocaleString()}</span>
+                    )}
                   </div>
-                  {selectedProduct.originalPrice && selectedProduct.originalPrice > selectedProduct.price && (
-                    <span className="text-lg text-zinc-500 line-through font-bold">৳{selectedProduct.originalPrice.toLocaleString()}</span>
-                  )}
+                  {(() => {
+                    const activeAlert = userPriceAlerts.find(a => a.productId === selectedProduct.id && a.status === 'ACTIVE');
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setPriceAlertModalProduct(selectedProduct)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors border ${
+                          activeAlert
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                            : 'bg-[#0B1A2F] border-[#1C3A6E] text-[#4da6ff] hover:bg-[#112A4A] hover:border-[#4da6ff] hover:text-white'
+                        }`}
+                        title={activeAlert ? `Alert active below ৳${activeAlert.targetPrice.toLocaleString()}` : 'Get notified when this price drops'}
+                      >
+                        {activeAlert ? <BellRing size={14} /> : <Bell size={14} />}
+                        <span>{activeAlert ? `Alert: < ৳${activeAlert.targetPrice.toLocaleString()}` : 'Notify Me'}</span>
+                      </button>
+                    );
+                  })()}
                 </div>
 
                 {/* Variations */}
@@ -5217,16 +3733,73 @@ function AppContent() {
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2">
-                      {selectedProduct.sizes.map(size => (
-                        <button 
-                          key={size} 
-                          onClick={() => setSelectedSize(size)} 
-                          className={`min-w-[3rem] px-3 py-1.5 text-sm border bg-[#08172D] rounded text-gray-100 transition-all ${selectedSize === size ? 'border-[#e77600] bg-[#1a110a] ring-1 ring-[#e77600]' : 'border-[#1C3A6E] hover:bg-[#112A4A]'}`}
-                        >
-                          {size}
-                        </button>
-                      ))}
+                      {selectedProduct.sizes.map(size => {
+                        const sizeQty = getSizeStock(selectedProduct, size, selectedColor);
+                        const isSizeOut = sizeQty <= 0;
+                        const isWatched = userRestockAlerts.some(
+                          a => a.productId === selectedProduct.id && a.size === size && a.status === 'ACTIVE'
+                        );
+                        return (
+                          <button 
+                            type="button"
+                            key={size} 
+                            onClick={() => setSelectedSize(size)} 
+                            className={`min-w-[48px] min-h-[44px] px-3 py-2 text-sm border bg-[#08172D] rounded transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                              selectedSize === size
+                                ? 'border-[#e77600] bg-[#1a110a] ring-1 ring-[#e77600] text-white'
+                                : isSizeOut
+                                  ? 'border-rose-500/40 text-gray-400 hover:border-rose-400 hover:bg-[#112A4A]'
+                                  : 'border-[#1C3A6E] text-gray-100 hover:bg-[#112A4A]'
+                            }`}
+                            title={isSizeOut ? `Size ${size} is out of stock - click to set restock alert` : `Size ${size}`}
+                          >
+                            <span className={isSizeOut ? 'line-through decoration-rose-400/70' : ''}>{size}</span>
+                            {isWatched && (
+                              <BellRing size={12} className="text-emerald-400 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
+                    {(() => {
+                      const chosenSizeOut = selectedSize
+                        ? getSizeStock(selectedProduct, selectedSize, selectedColor) <= 0
+                        : false;
+                      const anyOutOfStock = selectedProduct.stock <= 0 || chosenSizeOut;
+                      if (!anyOutOfStock) return null;
+                      const activeSizeAlert = userRestockAlerts.find(
+                        a =>
+                          a.productId === selectedProduct.id &&
+                          a.status === 'ACTIVE' &&
+                          (!selectedSize || a.size === selectedSize)
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRestockModalContext({
+                              product: selectedProduct,
+                              size: selectedSize || undefined,
+                              color: selectedColor || undefined
+                            })
+                          }
+                          className={`mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-md border transition-colors ${
+                            activeSizeAlert
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                              : 'bg-[#0B1A2F] border-[#1C3A6E] text-[#4da6ff] hover:border-[#4da6ff] hover:text-white'
+                          }`}
+                        >
+                          {activeSizeAlert ? <BellRing size={13} /> : <Bell size={13} />}
+                          <span>
+                            {activeSizeAlert
+                              ? `Restock alert active for Size ${activeSizeAlert.size}`
+                              : selectedSize
+                                ? `Size ${selectedSize} sold out — Notify me when restocked`
+                                : 'Out of stock — Notify me when back in stock'}
+                          </span>
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -5389,6 +3962,42 @@ function AppContent() {
                     >
                       Buy Now
                     </button>
+                    {(() => {
+                      const activeBuyBoxStock = selectedSize
+                        ? getSizeStock(selectedProduct, selectedSize, selectedColor)
+                        : selectedProduct.stock;
+                      if (activeBuyBoxStock > 0 && selectedProduct.stock > 0) return null;
+                      const matchingAlert = userRestockAlerts.find(
+                        a =>
+                          a.productId === selectedProduct.id &&
+                          a.status === 'ACTIVE' &&
+                          (!selectedSize || a.size === selectedSize)
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRestockModalContext({
+                              product: selectedProduct,
+                              size: selectedSize || undefined,
+                              color: selectedColor || undefined
+                            })
+                          }
+                          className={`w-full py-2.5 px-3 rounded-full text-xs font-semibold transition-all flex items-center justify-center gap-2 border ${
+                            matchingAlert
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25'
+                              : 'bg-[#0055ff] hover:bg-[#0044cc] border-[#4da6ff]/40 text-white shadow-sm'
+                          }`}
+                        >
+                          {matchingAlert ? <BellRing size={14} /> : <Bell size={14} />}
+                          <span>
+                            {matchingAlert
+                              ? `Alert Active (Size ${matchingAlert.size})`
+                              : 'Notify Me on Restock'}
+                          </span>
+                        </button>
+                      );
+                    })()}
                   </div>
 
                   <div className="text-xs text-gray-400 space-y-1.5 pt-4 text-left">
@@ -5569,7 +4178,13 @@ function AppContent() {
                           }}
                         >
                           <div className="relative w-full aspect-[3/4] object-contain overflow-hidden bg-[#0d0d0d] mb-3 border border-zinc-800 p-2">
-                            <img loading="lazy" src={relProduct.images[0]} alt={relProduct.name} className="w-full h-full object-contain" />
+                            <LazyImage
+                              src={relProduct.images?.[0]}
+                              fallbackSrc="https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800"
+                              alt={relProduct.name}
+                              rootMargin="150px 0px"
+                              className="w-full h-full object-contain"
+                            />
                           </div>
                           <div className="space-y-1">
                             <a className="text-sm text-[#4da6ff] group-hover:text-[#99ccff] group-hover:underline line-clamp-2 leading-tight">{relProduct.name}</a>
@@ -5754,17 +4369,38 @@ function AppContent() {
 
                     {/* Review List */}
                     <div className="w-full lg:w-2/3">
-                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8 border-b border-zinc-900 pb-4">
-                        <h3 className="font-black text-white text-lg uppercase tracking-tight">Top reviews from Bangladesh</h3>
-                        <select 
-                          value={reviewSortType}
-                          onChange={(e) => setReviewSortType(e.target.value as 'Recent' | 'Highest')}
-                          className="bg-zinc-900 border border-zinc-800 text-white text-[10px] uppercase font-black tracking-widest px-4 py-2 outline-none focus:border-[#0055ff] transition-colors"
-                        >
-                          <option value="Recent">Sort: Most Recent</option>
-                          <option value="Highest">Sort: Highest Rated</option>
-                        </select>
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6 border-b border-zinc-900 pb-4">
+                        <div>
+                          <h3 className="font-black text-white text-lg uppercase tracking-tight">Top reviews from Bangladesh</h3>
+                          <p className="text-xs text-gray-400 mt-0.5 tabular-nums">
+                            {filteredReviews.length} review{filteredReviews.length === 1 ? '' : 's'} · {photoReviewsCount} with photos
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2.5 shrink-0">
+                          <label
+                            htmlFor="review-sort-select"
+                            className="text-xs font-semibold text-gray-400 whitespace-nowrap"
+                          >
+                            Sort by
+                          </label>
+                          <select
+                            id="review-sort-select"
+                            data-testid="review-sort-select"
+                            value={reviewSortType}
+                            onChange={(e) => setReviewSortType(e.target.value as 'Recent' | 'Highest' | 'WithPhotos')}
+                            className="bg-[#061122] border border-[#1C3A6E] text-white text-xs font-semibold px-3.5 py-2 outline-none focus:border-[#0055ff] transition-colors cursor-pointer"
+                          >
+                            <option value="Recent">Most Recent</option>
+                            <option value="Highest">Highest Rated</option>
+                            <option value="WithPhotos">With Photos</option>
+                          </select>
+                        </div>
                       </div>
+                      {reviewSortType === 'WithPhotos' && photoReviewsCount === 0 && filteredReviews.length > 0 && (
+                        <div className="mb-6 px-4 py-3 border border-[#1C3A6E] bg-[#061122]/80 text-xs text-gray-300">
+                          No customer reviews include photos for this product yet. Showing all reviews ordered by most recent.
+                        </div>
+                      )}
                       <div className="space-y-6">
                         {filteredReviews.length > 0 ? (
                           filteredReviews.map(review => (
@@ -5839,7 +4475,13 @@ function AppContent() {
                           }}
                         >
                           <div className="relative w-full aspect-[3/4] object-contain overflow-hidden bg-[#0d0d0d] mb-3 border border-zinc-800 p-2">
-                            <img loading="lazy" src={aiProduct.images?.[0] || 'https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800'} alt={aiProduct.name} className="w-full h-full object-contain" />
+                            <LazyImage
+                              src={aiProduct.images?.[0]}
+                              fallbackSrc="https://images.unsplash.com/photo-1556821840-3a63f95609a7?auto=format&fit=crop&q=80&w=800"
+                              alt={aiProduct.name}
+                              rootMargin="150px 0px"
+                              className="w-full h-full object-contain"
+                            />
                             <div className="absolute top-2 right-2 bg-black/80 p-1 rounded-full border border-[#4da6ff]/30 text-[#4da6ff]">
                               <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
@@ -5875,91 +4517,159 @@ function AppContent() {
       )}
 
       {quickViewProduct && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/80 backdrop-blur-md" onClick={() => setQuickViewProduct(null)}></div>
-          <div className="relative w-full max-w-4xl bg-[#030b1c] border border-[#1C3A6E] shadow-2xl flex flex-col md:flex-row overflow-hidden animate-in zoom-in-95 duration-300 rounded-[2rem]">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setQuickViewProduct(null)}></div>
+          <div className="relative w-full max-w-4xl max-h-[92dvh] overflow-y-auto bg-white dark:bg-[#0a0a0a] border border-zinc-200 dark:border-zinc-800 shadow-2xl flex flex-col md:flex-row animate-in zoom-in-95 duration-200">
             {/* Close button */}
-            <button onClick={() => setQuickViewProduct(null)} className="absolute top-4 right-4 z-10 text-zinc-400 hover:text-white bg-black/50 p-2 rounded-full backdrop-blur">
+            <button type="button" onClick={() => setQuickViewProduct(null)} aria-label="Close quick view" className="sticky md:absolute top-3 right-3 sm:top-4 sm:right-4 self-end z-10 w-11 h-11 flex items-center justify-center text-zinc-500 hover:text-zinc-900 dark:hover:text-white bg-white/95 dark:bg-zinc-900/95 border border-zinc-200 dark:border-zinc-800 rounded-full transition-colors cursor-pointer shrink-0">
                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
-            <div className="w-full md:w-1/2 bg-[#020611] flex items-center justify-center p-8 border-r border-[#1C3A6E]/50">
-               <img loading="lazy" src={quickViewProduct.images?.[0]} className="w-full h-auto max-h-[400px] object-contain drop-shadow-[0_0_20px_rgba(0,100,255,0.2)]" alt={quickViewProduct.name} />
+            <div className="w-full md:w-1/2 bg-[#FAEDEB]/50 dark:bg-zinc-950 flex items-center justify-center p-5 sm:p-8 border-b md:border-b-0 md:border-r border-zinc-200 dark:border-zinc-800">
+               <img loading="lazy" src={quickViewProduct.images?.[0]} referrerPolicy="no-referrer" className="w-full h-auto max-h-[300px] sm:max-h-[380px] object-contain" alt={quickViewProduct.name} />
             </div>
-            <div className="w-full md:w-1/2 p-8 flex flex-col justify-center space-y-6">
+            <div className="w-full md:w-1/2 p-5 sm:p-8 flex flex-col justify-center space-y-5">
                <div className="space-y-2">
-                 <h2 className="text-[10px] font-black text-[#0066ff] uppercase tracking-[0.3em]">{quickViewProduct.category}</h2>
-                 <h1 className="text-3xl text-white font-black uppercase tracking-tighter drop-shadow-[0_0_10px_rgba(0,100,255,0.3)]">{quickViewProduct.name}</h1>
-                 <div className="flex items-center gap-3">
-                   <p className="text-2xl text-[#3399ff] font-medium font-mono drop-shadow-[0_2px_15px_rgba(0,150,255,0.5)]">৳{quickViewProduct.price.toLocaleString()}</p>
-                   {quickViewProduct.originalPrice && quickViewProduct.originalPrice > quickViewProduct.price && (
-                     <p className="text-lg text-zinc-500 line-through font-bold font-mono">৳{quickViewProduct.originalPrice.toLocaleString()}</p>
-                   )}
+                 <h2 className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-[0.2em]">{quickViewProduct.category}</h2>
+                 <h1 className="text-2xl md:text-3xl text-zinc-900 dark:text-white font-bold tracking-tight">{quickViewProduct.name}</h1>
+                 <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                   <div className="flex items-center gap-3">
+                     <p className="text-xl text-zinc-900 dark:text-white font-bold tabular-nums">৳{quickViewProduct.price.toLocaleString()}</p>
+                     {quickViewProduct.originalPrice && quickViewProduct.originalPrice > quickViewProduct.price && (
+                       <p className="text-sm text-zinc-400 line-through tabular-nums">৳{quickViewProduct.originalPrice.toLocaleString()}</p>
+                     )}
+                   </div>
+                   {(() => {
+                     const activeAlert = userPriceAlerts.find(a => a.productId === quickViewProduct.id && a.status === 'ACTIVE');
+                     return (
+                       <button
+                         type="button"
+                         onClick={() => setPriceAlertModalProduct(quickViewProduct)}
+                         className={`inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors border cursor-pointer ${
+                           activeAlert
+                             ? 'bg-emerald-50 dark:bg-emerald-500/15 border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                             : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:border-zinc-900 dark:hover:border-white'
+                         }`}
+                         title={activeAlert ? `Alert active below ৳${activeAlert.targetPrice.toLocaleString()}` : 'Get notified when this price drops'}
+                       >
+                         {activeAlert ? <BellRing size={14} /> : <Bell size={14} />}
+                         <span>{activeAlert ? `Alert: < ৳${activeAlert.targetPrice.toLocaleString()}` : 'Price Alert'}</span>
+                       </button>
+                     );
+                   })()}
                  </div>
                </div>
                
-               <p className="text-zinc-400 text-sm line-clamp-3 leading-relaxed">{quickViewProduct.description}</p>
+               <p className="text-zinc-600 dark:text-zinc-400 text-sm line-clamp-3 leading-relaxed">{quickViewProduct.description}</p>
                
-               <div className="space-y-4 pt-6 border-t border-[#1C3A6E]/50 mt-auto">
+               <div className="space-y-4 pt-5 border-t border-zinc-200 dark:border-zinc-800 mt-auto">
                  <div className="flex gap-4">
                    <div className="flex-1">
-                     <label className="text-[9px] text-[#0066ff] font-black uppercase mb-2 block tracking-widest">Select Size</label>
+                     <label className="text-[11px] text-zinc-500 dark:text-zinc-400 font-semibold uppercase mb-1.5 block tracking-wider">Select Size</label>
                      <select 
                        value={selectedSize}
                        onChange={(e) => setSelectedSize(e.target.value)}
-                       className="w-full bg-[#0a1930] border border-[#1C3A6E] text-white p-3 text-xs outline-none focus:border-[#4da6ff] rounded shadow-inner"
+                       className="w-full min-h-[44px] bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-white p-3 text-base sm:text-xs font-medium outline-none focus:border-zinc-900 dark:focus:border-[#0055ff]"
                      >
                        <option value="">Choose Size</option>
-                       {quickViewProduct.sizes?.map(size => <option key={size} value={size}>{size}</option>)}
+                       {quickViewProduct.sizes?.map(size => {
+                         const qty = getSizeStock(quickViewProduct, size, quickViewProduct.colors?.[0]);
+                         return (
+                           <option key={size} value={size}>
+                             {qty <= 0 ? `${size} (Out of stock)` : size}
+                           </option>
+                         );
+                       })}
                      </select>
                    </div>
                  </div>
 
-                 {/* Deep Share Links */}
-                 <div className="flex items-center gap-3 pt-4">
-                   <span className="text-[10px] text-zinc-500 font-black uppercase tracking-widest">Share:</span>
+                 {/* Share Links */}
+                 <div className="flex items-center gap-3 pt-2">
+                   <span className="text-[11px] text-zinc-500 font-medium uppercase tracking-wider">Share:</span>
                    <button 
+                     type="button"
                      onClick={() => window.open(`https://wa.me/?text=Check out ${quickViewProduct.name} at ${window.location.origin}/%23product=${quickViewProduct.id}`, '_blank')}
-                     className="p-2 bg-[#25D366]/10 text-[#25D366] rounded-full hover:bg-[#25D366] hover:text-white transition-colors"
+                     className="w-11 h-11 flex items-center justify-center bg-[#25D366]/10 text-[#25D366] rounded-full hover:bg-[#25D366] hover:text-white transition-colors cursor-pointer"
                      title="Share on WhatsApp"
+                     aria-label="Share on WhatsApp"
                    >
                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg>
                    </button>
                    <button 
+                     type="button"
                      onClick={() => window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(`${window.location.origin}/#product=${quickViewProduct.id}`)}`, '_blank')}
-                     className="p-2 bg-[#1877F2]/10 text-[#1877F2] rounded-full hover:bg-[#1877F2] hover:text-white transition-colors"
+                     className="w-11 h-11 flex items-center justify-center bg-[#1877F2]/10 text-[#1877F2] rounded-full hover:bg-[#1877F2] hover:text-white transition-colors cursor-pointer"
                      title="Share on Facebook"
+                     aria-label="Share on Facebook"
                    >
                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M24 12.073c0-6.627-5.373-12-12-12s-12 5.373-12 12c0 5.99 4.388 10.954 10.125 11.854v-8.385H7.078v-3.469h3.047V9.43c0-3.007 1.792-4.669 4.533-4.669 1.312 0 2.686.235 2.686.235v2.953H15.83c-1.491 0-1.956.925-1.956 1.874v2.25h3.328l-.532 3.469h-2.796v8.385C19.612 23.027 24 18.062 24 12.073z"/></svg>
                    </button>
                    <button 
+                     type="button"
                      onClick={() => window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(`${window.location.origin}/#product=${quickViewProduct.id}`)}&text=${encodeURIComponent(`Check out ${quickViewProduct.name}!`)}`, '_blank')}
-                     className="p-2 bg-[#1DA1F2]/10 text-[#1DA1F2] rounded-full hover:bg-[#1DA1F2] hover:text-white transition-colors"
+                     className="w-11 h-11 flex items-center justify-center bg-[#1DA1F2]/10 text-[#1DA1F2] rounded-full hover:bg-[#1DA1F2] hover:text-white transition-colors cursor-pointer"
                      title="Share on Twitter"
+                     aria-label="Share on Twitter"
                    >
                      <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M23.953 4.57a10 10 0 01-2.825.775 4.958 4.958 0 002.163-2.723c-.951.555-2.005.959-3.127 1.184a4.92 4.92 0 00-8.384 4.482C7.69 8.095 4.067 6.13 1.64 3.162a4.822 4.822 0 00-.666 2.475c0 1.71.87 3.213 2.188 4.096a4.904 4.904 0 01-2.228-.616v.06a4.923 4.923 0 003.946 4.827 4.996 4.996 0 01-2.212.085 4.936 4.936 0 004.604 3.417 9.867 9.867 0 01-6.102 2.105c-.39 0-.779-.023-1.17-.067a13.995 13.995 0 007.557 2.209c9.053 0 13.998-7.496 13.998-13.985 0-.21 0-.42-.015-.63A9.935 9.935 0 0024 4.59z"/></svg>
                    </button>
                  </div>
                  
                  <div className="flex gap-3 pt-2">
+                   {(() => {
+                     const qvStock = selectedSize
+                       ? getSizeStock(quickViewProduct, selectedSize, quickViewProduct.colors?.[0])
+                       : quickViewProduct.stock;
+                     const isQvSoldOut = quickViewProduct.stock <= 0 || (Boolean(selectedSize) && qvStock <= 0);
+                     if (isQvSoldOut) {
+                       const existingQvAlert = userRestockAlerts.find(
+                         a =>
+                           a.productId === quickViewProduct.id &&
+                           a.status === 'ACTIVE' &&
+                           (!selectedSize || a.size === selectedSize)
+                       );
+                       return (
+                         <button
+                           type="button"
+                           onClick={() =>
+                             setRestockModalContext({
+                               product: quickViewProduct,
+                               size: selectedSize || undefined,
+                               color: quickViewProduct.colors?.[0]
+                             })
+                           }
+                           className={`flex-1 py-3.5 font-semibold uppercase tracking-wider text-xs transition-all flex items-center justify-center gap-2 border cursor-pointer ${
+                             existingQvAlert
+                               ? 'bg-emerald-50 dark:bg-emerald-500/20 border-emerald-200 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                               : 'bg-[#111111] dark:bg-[#0055ff] border-transparent text-white hover:bg-zinc-800 dark:hover:bg-[#0044cc]'
+                           }`}
+                         >
+                           {existingQvAlert ? <BellRing size={14} /> : <Bell size={14} />}
+                           <span>{existingQvAlert ? `Alert Active (${existingQvAlert.size})` : 'Notify on Restock'}</span>
+                         </button>
+                       );
+                     }
+                     return (
+                       <button 
+                          type="button"
+                          onClick={() => {
+                            const resolvedSize = selectedSize || quickViewProduct.sizes?.[0] || 'M';
+                            addToCart(quickViewProduct, resolvedSize, quickViewProduct.colors?.[0], 1, true);
+                            setQuickViewProduct(null);
+                          }}
+                          className="flex-1 py-3.5 bg-[#111111] dark:bg-[#0055ff] text-white font-semibold uppercase tracking-wider text-xs hover:bg-zinc-800 dark:hover:bg-[#0044cc] transition-all cursor-pointer"
+                       >
+                          Add to Bag
+                       </button>
+                     );
+                   })()}
                    <button 
-                      onClick={() => {
-                        if (!selectedSize && quickViewProduct.sizes?.length) {
-                          showToast('Please select a size');
-                          return;
-                        }
-                        addToCart(quickViewProduct, selectedSize || 'M', quickViewProduct.colors?.[0], 1, true);
-                        setQuickViewProduct(null);
-                      }}
-                      className="flex-1 py-4 bg-gradient-to-r from-[#0055ff] to-[#0088ff] text-white font-black uppercase tracking-[0.2em] text-[10px] rounded-full shadow-[0_8px_25px_rgba(0,150,255,0.6)] hover:scale-105 active:scale-95 transition-all"
-                   >
-                      Add to Cart
-                   </button>
-                   <button 
+                      type="button"
                       onClick={() => {
                         setQuickViewProduct(null);
                         setSelectedProduct(quickViewProduct);
                       }}
-                      className="py-4 px-6 bg-[#0a1930] border border-[#1C3A6E] text-white font-black uppercase tracking-[0.1em] text-[10px] rounded-full hover:bg-[#112A4A] hover:text-[#4da6ff] transition-all"
+                      className="py-3.5 px-5 bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white font-semibold uppercase tracking-wider text-xs hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-all cursor-pointer"
                    >
                       Full Details
                    </button>
@@ -5982,11 +4692,23 @@ function AppContent() {
         />
       )}
 
-      {/* Mobile Bottom Navigation */}
-      {currentView !== ViewState.ADMIN_DASHBOARD && (
-        <div className="md:hidden fixed bottom-0 w-full z-50 bg-black/95 backdrop-blur-md border-t border-zinc-800 pb-safe">
+      {/* Mobile Bottom Navigation (hidden when blocking modals or full-height drawers are open) */}
+      {currentView !== ViewState.ADMIN_DASHBOARD &&
+        !isCheckoutOpen &&
+        !selectedProduct &&
+        !quickViewProduct &&
+        !isCompareOpen &&
+        !isSizeGuideOpen &&
+        !priceAlertModalProduct &&
+        !restockModalContext &&
+        !isNavbarDrawerOpen &&
+        !isNewsletterPopupOpen &&
+        !showDiagnosticModal &&
+        !expandedReviewImage && (
+        <div className="md:hidden fixed bottom-0 w-full z-50 bg-white/95 dark:bg-black/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 pb-safe">
           <div className="flex justify-around items-center h-16 px-2 relative">
             <button 
+              type="button"
               onClick={() => { 
                 setIsSearchOpen(false);
                 setIsCartOpen(false);
@@ -5994,10 +4716,10 @@ function AppContent() {
                 setShopFilter('ALL'); 
                 window.scrollTo(0,0); 
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-colors duration-300 ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-2 transition-colors duration-300 ${
                 currentView === ViewState.STORE && !isSearchOpen && !isCartOpen 
-                  ? 'text-[#0055ff]' 
-                  : 'text-zinc-500 hover:text-white'
+                  ? 'text-zinc-900 dark:text-[#0055ff]' 
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
               {currentView === ViewState.STORE && !isSearchOpen && !isCartOpen && (
@@ -6021,14 +4743,15 @@ function AppContent() {
             </button>
 
             <button 
+              type="button"
               onClick={() => {
                 setIsCartOpen(false);
                 setIsSearchOpen(!isSearchOpen);
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-colors duration-300 ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-2 transition-colors duration-300 ${
                 isSearchOpen 
-                  ? 'text-[#0055ff]' 
-                  : 'text-zinc-500 hover:text-white'
+                  ? 'text-zinc-900 dark:text-[#0055ff]' 
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
               {isSearchOpen && (
@@ -6052,14 +4775,15 @@ function AppContent() {
             </button>
 
             <button 
+              type="button"
               onClick={() => {
                 setIsSearchOpen(false);
                 setIsCartOpen(!isCartOpen);
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-all duration-300 ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-2 transition-all duration-300 ${
                 isCartOpen 
-                  ? 'text-[#0055ff]' 
-                  : cartBounce ? 'scale-110 text-[#0055ff]' : 'text-zinc-500 hover:text-white'
+                  ? 'text-zinc-900 dark:text-[#0055ff]' 
+                  : cartBounce ? 'scale-110 text-zinc-900 dark:text-[#0055ff]' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
               {isCartOpen && (
@@ -6090,16 +4814,17 @@ function AppContent() {
             </button>
 
             <button 
+              type="button"
               onClick={() => { 
                 setIsSearchOpen(false);
                 setIsCartOpen(false);
                 setCurrentView(ViewState.TRACK_ORDER); 
                 window.scrollTo(0, 0); 
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-colors duration-300 ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-2 transition-colors duration-300 ${
                 currentView === ViewState.TRACK_ORDER && !isSearchOpen && !isCartOpen 
-                  ? 'text-[#0055ff]' 
-                  : 'text-zinc-500 hover:text-white'
+                  ? 'text-zinc-900 dark:text-[#0055ff]' 
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
               {currentView === ViewState.TRACK_ORDER && !isSearchOpen && !isCartOpen && (
@@ -6124,6 +4849,7 @@ function AppContent() {
             </button>
 
             <button 
+              type="button"
               onClick={() => {
                 setIsSearchOpen(false);
                 setIsCartOpen(false);
@@ -6134,10 +4860,10 @@ function AppContent() {
                 }
                 window.scrollTo(0, 0);
               }}
-              className={`relative flex flex-col items-center justify-center gap-1 w-16 h-14 transition-colors duration-300 ${
+              className={`relative flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-2 transition-colors duration-300 ${
                 (currentView === ViewState.CUSTOMER_LOGIN || currentView === ViewState.CUSTOMER_PROFILE) && !isSearchOpen && !isCartOpen 
-                  ? 'text-[#0055ff]' 
-                  : 'text-zinc-500 hover:text-white'
+                  ? 'text-zinc-900 dark:text-[#0055ff]' 
+                  : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
               }`}
             >
               {(currentView === ViewState.CUSTOMER_LOGIN || currentView === ViewState.CUSTOMER_PROFILE) && !isSearchOpen && !isCartOpen && (
@@ -6172,6 +4898,51 @@ function AppContent() {
         customerName={customerInfo.name || 'Guest'}
         isTyping={isAiTyping}
         onSubmitRating={handleRatingSubmit}
+        hideFloatingTrigger={
+          currentView === ViewState.ADMIN_DASHBOARD ||
+          isCartOpen ||
+          isSearchOpen ||
+          isCheckoutOpen ||
+          !!selectedProduct ||
+          !!quickViewProduct ||
+          isCompareOpen ||
+          isSizeGuideOpen ||
+          !!priceAlertModalProduct ||
+          !!restockModalContext ||
+          isNavbarDrawerOpen ||
+          isNewsletterPopupOpen ||
+          showDiagnosticModal ||
+          !!expandedReviewImage
+        }
+      />
+
+      {/* Recent Sales Simulated + Live Feed */}
+      <RecentSalesFeed
+        products={products}
+        orders={orders}
+        isVisible={
+          (currentView === ViewState.STORE || currentView === ViewState.WISHLIST) &&
+          !isChatOpen &&
+          !isCartOpen &&
+          !isCheckoutOpen &&
+          !isSearchOpen &&
+          !selectedProduct &&
+          !quickViewProduct &&
+          !priceAlertModalProduct &&
+          !restockModalContext &&
+          !isCompareOpen &&
+          !isSizeGuideOpen &&
+          !isNavbarDrawerOpen &&
+          !isNewsletterPopupOpen &&
+          !showDiagnosticModal &&
+          !expandedReviewImage &&
+          compareList.length === 0
+        }
+        onProductClick={(product) => {
+          setSelectedSize('');
+          setSelectedImageIndex(0);
+          setSelectedProduct(product);
+        }}
       />
 
       {/* Product Comparison Floating Bar */}
@@ -6181,34 +4952,37 @@ function AppContent() {
             initial={{ y: 100 }}
             animate={{ y: 0 }}
             exit={{ y: 100 }}
-            className="fixed bottom-24 left-1/2 -translate-x-1/2 z-[90] w-full max-w-xl px-4 pointer-events-none"
+            className="fixed bottom-20 md:bottom-8 left-1/2 -translate-x-1/2 z-[90] w-full max-w-xl px-4 pointer-events-none"
           >
-            <div className="bg-[#010816]/90 backdrop-blur-xl border border-[#0044cc]/40 p-4 shadow-2xl flex items-center justify-between pointer-events-auto rounded-2xl md:rounded-full">
+            <div className="bg-white/95 dark:bg-[#010816]/90 backdrop-blur-xl border border-zinc-200 dark:border-zinc-800 p-3.5 sm:p-4 shadow-xl flex items-center justify-between gap-3 pointer-events-auto rounded-2xl md:rounded-full">
               <div className="flex items-center gap-3">
                 <div className="flex -space-x-4 overflow-hidden">
                   {compareList.map(product => (
-                    <div key={`compare-thumb-${product.id}`} className="inline-block h-10 w-10 rounded-full ring-2 ring-[#010816] object-cover bg-zinc-900 border border-zinc-800 overflow-hidden shrink-0">
+                    <div key={`compare-thumb-${product.id}`} className="inline-block h-10 w-10 rounded-full ring-2 ring-white dark:ring-[#010816] object-cover bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 overflow-hidden shrink-0">
                       <img loading="lazy" src={product.images[0]} alt="" className="w-full h-full object-cover" />
                     </div>
                   ))}
                 </div>
                 <div className="hidden sm:block">
-                  <p className="text-[10px] font-black uppercase tracking-tight text-white">{compareList.length} Items Selected</p>
-                  <p className="text-[8px] text-[#0055ff] font-mono uppercase tracking-[0.2em]">{3 - compareList.length} Space Left</p>
+                  <p className="text-[11px] font-bold text-zinc-900 dark:text-white">{compareList.length} Items Selected</p>
+                  <p className="text-[10px] text-zinc-500 dark:text-[#0055ff] font-medium">{3 - compareList.length} slot(s) left</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2">
                 <button 
+                  type="button"
                   onClick={() => setIsCompareOpen(true)}
                   disabled={compareList.length < 2}
-                  className={`px-6 py-2.5 text-[10px] font-black uppercase tracking-widest transition-all ${compareList.length >= 2 ? 'bg-[#0055ff] text-white shadow-[0_5px_15px_rgba(0,85,255,0.4)] hover:scale-105' : 'bg-zinc-800 text-zinc-500 cursor-not-allowed border border-zinc-700'}`}
+                  className={`min-h-[44px] px-5 sm:px-6 py-2.5 text-[11px] font-semibold uppercase tracking-wider transition-all rounded-full ${compareList.length >= 2 ? 'bg-[#111111] dark:bg-[#0055ff] text-white shadow-md hover:scale-105 cursor-pointer' : 'bg-zinc-200 dark:bg-zinc-800 text-zinc-500 cursor-not-allowed'}`}
                 >
-                  {compareList.length < 2 ? 'Select 2+ to Compare' : 'Show Comparison'}
+                  {compareList.length < 2 ? 'Select 2+ to Compare' : 'Compare Now'}
                 </button>
                 <button 
+                  type="button"
                   onClick={() => setCompareList([])}
-                  className="w-10 h-10 rounded-full flex items-center justify-center text-zinc-500 hover:text-rose-500 transition-colors"
+                  aria-label="Clear comparison selection"
+                  className="w-11 h-11 rounded-full flex items-center justify-center text-zinc-500 hover:text-rose-500 transition-colors cursor-pointer"
                 >
                   <X size={18} />
                 </button>
@@ -6219,15 +4993,31 @@ function AppContent() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {showBackToTop && currentView === ViewState.STORE && (
+        {showBackToTop &&
+          currentView === ViewState.STORE &&
+          !isChatOpen &&
+          !isCartOpen &&
+          !isSearchOpen &&
+          !isCheckoutOpen &&
+          !selectedProduct &&
+          !quickViewProduct &&
+          !isCompareOpen &&
+          !isSizeGuideOpen &&
+          !priceAlertModalProduct &&
+          !restockModalContext &&
+          !isNavbarDrawerOpen &&
+          !isNewsletterPopupOpen &&
+          !showDiagnosticModal &&
+          !expandedReviewImage && (
           <motion.button
+            type="button"
             key="back-to-top"
             id="btn-back-to-top"
             initial={{ opacity: 0, scale: 0.8, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.8, y: 20 }}
             onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
-            className="fixed bottom-24 right-6 z-[99] w-12 h-12 bg-black border border-zinc-800 text-[#0055ff] hover:text-white hover:border-[#0055ff] hover:bg-[#0055ff]/10 rounded-full flex items-center justify-center shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all cursor-pointer group"
+            className="fixed bottom-36 right-4 md:bottom-24 md:right-6 z-[68] w-11 h-11 bg-white dark:bg-black border border-zinc-300 dark:border-zinc-800 text-zinc-900 dark:text-[#0055ff] hover:bg-zinc-900 hover:text-white dark:hover:border-[#0055ff] rounded-full flex items-center justify-center shadow-lg transition-all cursor-pointer group"
             title="Back to Top"
             aria-label="Back to Top"
           >
@@ -6248,6 +5038,81 @@ function AppContent() {
         onClose={() => setIsSizeGuideOpen(false)}
         product={selectedProduct || undefined}
         socialSettings={socialSettings}
+      />
+
+      <PriceDropAlertModal
+        isOpen={!!priceAlertModalProduct}
+        onClose={() => setPriceAlertModalProduct(null)}
+        product={priceAlertModalProduct}
+        loggedInEmail={loggedInCustomerEmail || null}
+        loggedInUserId={firebaseAuthUser?.uid || auth.currentUser?.uid}
+        existingAlert={
+          priceAlertModalProduct
+            ? userPriceAlerts.find(a => a.productId === priceAlertModalProduct.id && a.status === 'ACTIVE') || null
+            : null
+        }
+        onLoginRequired={() => {
+          setPriceAlertModalProduct(null);
+          setSelectedProduct(null);
+          setQuickViewProduct(null);
+          setCurrentView(ViewState.CUSTOMER_LOGIN);
+          window.scrollTo(0, 0);
+        }}
+        onGoogleSignIn={async () => {
+          const user = await signInWithGoogle();
+          if (user && user.email) {
+            setCustomerInfo(prev => ({
+              ...prev,
+              email: user.email!,
+              name: user.displayName || prev.name
+            }));
+            setIsEmailVerified(true);
+            showToast(`Signed in as ${user.email}`);
+          }
+        }}
+        onSuccessToast={(msg) => showToast(msg)}
+      />
+
+      <RestockAlertModal
+        isOpen={!!restockModalContext}
+        onClose={() => setRestockModalContext(null)}
+        product={restockModalContext?.product || null}
+        initialSize={restockModalContext?.size}
+        initialColor={restockModalContext?.color}
+        loggedInEmail={loggedInCustomerEmail || null}
+        loggedInUserId={firebaseAuthUser?.uid || auth.currentUser?.uid}
+        existingAlerts={userRestockAlerts}
+        onEmailSaved={(email) => setGuestRestockEmail(email)}
+        onSuccessToast={(msg) => showToast(msg)}
+      />
+
+      <NewsletterPopup
+        isHomepage={currentView === ViewState.STORE && !adminUser}
+        isReturningVisitor={
+          Boolean(loggedInCustomerEmail) ||
+          Boolean(firebaseAuthUser && !firebaseAuthUser.isAnonymous && firebaseAuthUser.email) ||
+          Boolean(customerInfo.email?.trim()) ||
+          orders.length > 0
+        }
+        hasBlockingOverlay={
+          isCartOpen ||
+          isSearchOpen ||
+          isCheckoutOpen ||
+          Boolean(selectedProduct) ||
+          Boolean(quickViewProduct) ||
+          isCompareOpen ||
+          isSizeGuideOpen ||
+          Boolean(priceAlertModalProduct) ||
+          Boolean(restockModalContext) ||
+          isNavbarDrawerOpen ||
+          showDiagnosticModal ||
+          Boolean(expandedReviewImage) ||
+          isChatOpen ||
+          isLiveEditMode
+        }
+        onVisibilityChange={setIsNewsletterPopupOpen}
+        onCopyPromoCode={(code) => showToast(`Welcome code ${code} copied to clipboard.`)}
+        onShopNow={() => handleStoreNavigate('ALL', true)}
       />
 
       {showDiagnosticModal && diagnosticReport && (

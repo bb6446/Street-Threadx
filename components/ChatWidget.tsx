@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import Markdown from 'react-markdown';
-import { Facebook, Instagram, Twitter, HelpCircle, Package, Truck, Paperclip, X, Zap, Star, Smile } from 'lucide-react';
+import { Facebook, Instagram, Twitter, HelpCircle, Package, Truck, Paperclip, X, Zap, Star, Smile, Phone } from 'lucide-react';
 import { ChatMessage, ChatSession } from '../types';
+import { useStoreSettings } from '../hooks/useStoreSettings';
 
 interface ChatWidgetProps {
   isOpen: boolean;
@@ -12,9 +13,10 @@ interface ChatWidgetProps {
   customerName: string;
   isTyping?: boolean;
   onSubmitRating?: (rating: number, comment?: string) => void;
+  hideFloatingTrigger?: boolean;
 }
 
-export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSendMessage, session, customerName, isTyping, onSubmitRating }) => {
+export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSendMessage, session, customerName, isTyping, onSubmitRating, hideFloatingTrigger = false }) => {
   const [inputValue, setInputValue] = useState('');
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -26,8 +28,31 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
   const [csatComment, setCsatComment] = useState('');
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
 
+  const { socialSettings } = useStoreSettings();
+
+  const rawPhoneDigits = (socialSettings?.merchantNumbers?.bKash || '01929667716').replace(/\D/g, '');
+  const whatsappPhone =
+    rawPhoneDigits.startsWith('0') && rawPhoneDigits.length === 11
+      ? `88${rawPhoneDigits}`
+      : rawPhoneDigits || '8801929667716';
+  const callHref = `tel:+${whatsappPhone}`;
+  const whatsappHref = `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(
+    `Hi STREET THREADX, I'm ${customerName || 'a customer'} and I'd like to chat or call for support.`
+  )}`;
+
+  const messengerHandle = (() => {
+    const fb = (socialSettings?.facebook || 'https://facebook.com/streetthreadx').trim();
+    try {
+      const parsed = new URL(fb.startsWith('http') ? fb : `https://${fb}`);
+      const slug = parsed.pathname.split('/').filter(Boolean)[0];
+      return slug || 'streetthreadx';
+    } catch {
+      return 'streetthreadx';
+    }
+  })();
+  const messengerHref = `https://m.me/${messengerHandle}`;
+
   const quickReplies = [
-    { id: 'rate', text: '⭐ Rate Agent Quality', icon: <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 animate-pulse" /> },
     { id: 'track', text: 'Track Order', icon: <Truck className="w-4 h-4" /> },
     { id: 'stock', text: 'Check Availability', icon: <Package className="w-4 h-4" /> },
     { id: 'return', text: 'Quick Returns', icon: <HelpCircle className="w-4 h-4" /> },
@@ -73,27 +98,31 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
     }
   };
 
+  if (!isOpen && hideFloatingTrigger) {
+    return null;
+  }
+
   return (
-    <div className="fixed bottom-6 right-6 z-[200] font-sans">
+    <div className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 font-sans ${isOpen ? 'z-[200]' : 'z-[70]'}`}>
       <AnimatePresence>
         {isOpen && (
           <motion.div
             initial={{ opacity: 0, y: 20, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            className="absolute bottom-16 right-0 w-[360px] md:w-[400px] h-[600px] bg-[#1c1c1c] border border-zinc-800 shadow-[0_12px_40px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden rounded-2xl"
+            className="absolute bottom-16 right-0 w-[calc(100vw-2rem)] sm:w-[380px] md:w-[400px] h-[min(580px,calc(100dvh-7.5rem))] md:h-[min(600px,calc(100dvh-6rem))] bg-[#1c1c1c] border border-zinc-800 shadow-[0_12px_40px_rgba(0,0,0,0.5)] flex flex-col overflow-hidden rounded-2xl"
           >
             {/* Header */}
-            <div className="p-4 border-b border-zinc-800/80 bg-zinc-900/90 backdrop-blur-md flex items-center justify-between relative group shadow-sm z-10">
-              <div className="flex items-center gap-3">
-                <div className="relative">
+            <div className="p-3.5 sm:p-4 border-b border-zinc-800/80 bg-zinc-900/90 backdrop-blur-md flex items-center justify-between relative group shadow-sm z-10">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="relative shrink-0">
                   <div className="w-10 h-10 rounded-full bg-[#0084ff] flex items-center justify-center text-white font-bold text-lg overflow-hidden group-hover:scale-105 transition-transform">
                     <span className="text-white drop-shadow-md font-black tracking-tighter">ST</span>
                   </div>
                   <div className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 rounded-full border-2 border-[#1c1c1c] shadow-sm"></div>
                 </div>
-                <div className="flex flex-col">
-                  <h3 className="text-xs font-black text-white uppercase tracking-[0.2em]">STREET THREADX Customer Service</h3>
+                <div className="flex flex-col min-w-0">
+                  <h3 className="text-xs font-black text-white uppercase tracking-[0.16em] sm:tracking-[0.2em] truncate">STREET THREADX Support</h3>
                   <p className="text-[10px] text-emerald-500 font-medium opacity-90 flex items-center gap-1">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                     Ready To Help
@@ -101,8 +130,10 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
                 </div>
               </div>
               <button 
+                type="button"
                 onClick={onToggle}
-                className="p-2 text-zinc-400 hover:bg-zinc-800 rounded-full transition-all active:scale-90"
+                aria-label="Close chat"
+                className="w-11 h-11 flex items-center justify-center text-zinc-400 hover:bg-zinc-800 hover:text-white rounded-full transition-all active:scale-90 shrink-0 cursor-pointer"
               >
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -289,24 +320,58 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
                 </div>
               )}
 
-              {/* Quick Replies */}
-              <div className="flex gap-2 mb-3 overflow-x-auto no-scrollbar py-1">
-                {quickReplies.map((reply, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => {
-                      if (reply.id === 'rate') {
-                        setShowRatingBox(true);
-                      } else {
-                        handleQuickReply(reply.text);
-                      }
-                    }}
-                    className="flex-shrink-0 flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2c2c2c] border border-zinc-700/50 text-zinc-200 text-[11px] font-semibold rounded-full hover:bg-[#3a3b3c] hover:text-white hover:border-zinc-500 transition-all whitespace-nowrap active:scale-[0.97] shadow-sm"
+              {/* Quick Replies & Direct Messaging / Call */}
+              <div className="flex flex-col gap-2 mb-3">
+                <div className="flex items-center gap-2">
+                  <a
+                    href={whatsappHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Text or Call on WhatsApp"
+                    className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#25D366]/15 border border-[#25D366]/40 text-[#4ade80] hover:bg-[#25D366] hover:text-black text-[11px] font-bold transition-all active:scale-[0.98]"
                   >
-                    {reply.icon && <span className="opacity-80">{reply.icon}</span>}
-                    {reply.text}
-                  </button>
-                ))}
+                    <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.8 14.04c-.24.68-1.41 1.3-1.95 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.02-1.3-4.99-4.35-5.14-4.55-.15-.2-1.23-1.64-1.23-3.12 0-1.48.78-2.21 1.05-2.51.28-.3.61-.38.81-.38.2 0 .4 0 .58.01.19.01.44-.07.69.53.25.61.86 2.1.94 2.25.08.15.13.33.03.53-.1.2-.15.33-.3.5-.15.18-.32.4-.45.54-.15.15-.31.31-.13.61.18.3.78 1.29 1.68 2.09 1.15 1.03 2.12 1.35 2.42 1.5.3.15.48.13.66-.08.18-.2.76-.89.96-1.19.2-.3.41-.25.69-.15.28.1 1.78.84 2.09.99.31.15.51.23.59.35.08.13.08.73-.16 1.41z" />
+                    </svg>
+                    <span>WhatsApp</span>
+                  </a>
+
+                  <a
+                    href={messengerHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Text or Call on Messenger"
+                    className="flex-1 min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#0084ff]/15 border border-[#0084ff]/40 text-[#60a5fa] hover:bg-[#0084ff] hover:text-white text-[11px] font-bold transition-all active:scale-[0.98]"
+                  >
+                    <svg className="w-3.5 h-3.5 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M12 2C6.36 2 2 6.13 2 11.7c0 2.91 1.19 5.44 3.14 7.17.16.14.26.35.27.57l.05 1.78c.02.57.61.94 1.13.71l1.98-.87c.17-.08.36-.1.55-.05.91.25 1.87.39 2.88.39 5.64 0 10-4.13 10-9.7S17.64 2 12 2zm1.07 13.04l-2.55-2.72-4.97 2.72 5.47-5.8 2.61 2.72 4.91-2.72-5.47 5.8z" />
+                    </svg>
+                    <span>Messenger</span>
+                  </a>
+
+                  <a
+                    href={callHref}
+                    title={`Call +${whatsappPhone}`}
+                    className="min-h-[40px] flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#2c2c2c] border border-zinc-700/70 text-zinc-200 hover:bg-white hover:text-black hover:border-white text-[11px] font-bold transition-all active:scale-[0.98] shrink-0"
+                  >
+                    <Phone className="w-3.5 h-3.5" />
+                    <span>Call</span>
+                  </a>
+                </div>
+
+                <div className="flex gap-2 overflow-x-auto no-scrollbar py-0.5">
+                  {quickReplies.map((reply, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => handleQuickReply(reply.text)}
+                      className="flex-shrink-0 min-h-[36px] flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2c2c2c] border border-zinc-700/50 text-zinc-200 text-[11px] font-semibold rounded-full hover:bg-[#3a3b3c] hover:text-white hover:border-zinc-500 transition-all whitespace-nowrap active:scale-[0.97] shadow-sm cursor-pointer"
+                    >
+                      {reply.icon && <span className="opacity-80">{reply.icon}</span>}
+                      {reply.text}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Input Form */}
@@ -325,7 +390,8 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
                   <button 
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-2 text-zinc-400 hover:text-[#0084ff] transition-colors"
+                    aria-label="Attach image"
+                    className="min-w-[40px] min-h-[40px] flex items-center justify-center text-zinc-400 hover:text-[#0084ff] transition-colors cursor-pointer"
                   >
                     <Paperclip className="w-4 h-4" />
                   </button>
@@ -334,13 +400,14 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
                     placeholder="Aa"
-                    className="w-full bg-transparent border-none px-2 py-2.5 text-sm text-white placeholder:text-zinc-500 outline-none transition-all font-medium"
+                    className="w-full bg-transparent border-none px-2 py-2.5 text-base sm:text-sm text-white placeholder:text-zinc-500 outline-none transition-all font-medium"
                   />
                 </div>
                 <button 
                   type="submit"
+                  aria-label="Send message"
                   disabled={!inputValue.trim() && !attachedImage}
-                  className={`p-2 transition-all ${
+                  className={`min-w-[44px] min-h-[44px] flex items-center justify-center transition-all cursor-pointer ${
                     inputValue.trim() || attachedImage ? 'text-[#0084ff] hover:scale-110 active:scale-90' : 'text-zinc-600'
                   }`}
                 >
@@ -355,10 +422,12 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ isOpen, onToggle, onSend
       </AnimatePresence>
 
       <motion.button
+        type="button"
+        aria-label={isOpen ? 'Close support chat' : 'Open support chat'}
         whileHover={{ scale: 1.05 }}
         whileTap={{ scale: 0.95 }}
         onClick={onToggle}
-        className={`w-14 h-14 rounded-full flex items-center justify-center transition-all shadow-lg ${
+        className={`w-13 h-13 md:w-14 md:h-14 rounded-full flex items-center justify-center transition-all shadow-lg cursor-pointer ${
           isOpen 
             ? 'bg-[#3a3b3c] text-white' 
             : 'bg-[#0084ff] text-white'

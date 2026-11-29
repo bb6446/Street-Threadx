@@ -3,6 +3,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
+import { Toaster } from 'sonner';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -22,6 +23,7 @@ window.addEventListener('unhandledrejection', (event) => {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
+    <Toaster position="top-right" richColors offset={{ top: 88, right: 16 }} style={{ zIndex: 210 }} />
     <App />
   </React.StrictMode>
 );

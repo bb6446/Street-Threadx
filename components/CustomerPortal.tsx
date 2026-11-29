@@ -190,46 +190,47 @@ const CustomerPortal: React.FC<{
   };
 
   return (
-    <div className="min-h-[85vh] flex items-center justify-center px-6 py-20 animate-in fade-in duration-700">
-      <div className="w-full max-w-5xl flex flex-col md:flex-row gap-0 border border-zinc-800 bg-black overflow-hidden relative">
-        <div className="absolute top-0 w-full h-1 bg-[#0055ff] z-10"></div>
+    <div className="min-h-[82vh] flex items-center justify-center px-4 sm:px-6 py-16 md:py-24 animate-in fade-in duration-500">
+      <div className="w-full max-w-5xl flex flex-col md:flex-row gap-0 border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 overflow-hidden relative shadow-sm">
+        <div className="absolute top-0 w-full h-1 bg-[#111111] dark:bg-[#0055ff] z-10"></div>
         
         {/* Visual/Branding Side */}
-        <div className="hidden md:flex md:w-1/2 bg-zinc-950 p-12 flex-col justify-between relative overflow-hidden">
-          <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'url("https://www.transparenttextures.com/patterns/carbon-fibre.png")' }}></div>
+        <div className="hidden md:flex md:w-1/2 bg-[#FAEDEB] dark:bg-zinc-950 p-12 flex-col justify-between relative overflow-hidden">
           <div className="relative z-10 space-y-4">
-            <h1 className="text-5xl font-black heading-font italic uppercase tracking-tighter">
-              URBAN<br />
-              <span className="text-[#0055ff]">IDENTITY</span>
+            <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-500 dark:text-zinc-400">
+              STREET THREADX. Member Access
+            </p>
+            <h1 className="text-4xl lg:text-5xl font-bold tracking-tight text-zinc-900 dark:text-white">
+              Account &amp; <br />
+              <span className="text-zinc-600 dark:text-[#0055ff]">Order Portal</span>
             </h1>
-            <p className="text-zinc-500 font-mono text-xs max-w-sm leading-relaxed">
-              Global streetwear infrastructure. Authenticate to access exclusive drops, manage orders, and track your international shipments.
+            <p className="text-zinc-600 dark:text-zinc-400 text-sm max-w-sm leading-relaxed">
+              Sign in to track active dispatches, re-order previous drops with one click, manage saved alerts, and view year-over-year purchase trends.
             </p>
           </div>
 
-          <div className="relative z-10 grid grid-cols-2 gap-4 text-[9px] font-black uppercase text-zinc-600 font-mono">
-            <div className="border-t border-zinc-800 pt-2">Secure Protocol: Active</div>
-            <div className="border-t border-zinc-800 pt-2">Global Shipping: Ready</div>
-            <div className="border-t border-zinc-800 pt-2">Member Pricing: Verified</div>
-            <div className="border-t border-zinc-800 pt-2">Early Access: Enable</div>
+          <div className="relative z-10 grid grid-cols-2 gap-4 text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+            <div className="border-t border-zinc-300/70 dark:border-zinc-800 pt-3">Encrypted Checkout</div>
+            <div className="border-t border-zinc-300/70 dark:border-zinc-800 pt-3">Real-Time Tracking</div>
+            <div className="border-t border-zinc-300/70 dark:border-zinc-800 pt-3">One-Click Re-Order</div>
+            <div className="border-t border-zinc-300/70 dark:border-zinc-800 pt-3">Priority Drop Alerts</div>
           </div>
         </div>
 
         {/* Form Side */}
-        <div className="w-full md:w-1/2 p-8 md:p-12 font-mono flex flex-col justify-center relative bg-gradient-to-b from-black via-zinc-950 to-black border-t md:border-t-0 md:border-l border-zinc-800">
-          <div className="absolute inset-0 bg-[linear-gradient(to_right,#8080800a_1px,transparent_1px),linear-gradient(to_bottom,#8080800a_1px,transparent_1px)] bg-[size:14px_24px] pointer-events-none opacity-40"></div>
+        <div className="w-full md:w-1/2 p-8 md:p-12 flex flex-col justify-center relative bg-white dark:bg-zinc-950 border-t md:border-t-0 md:border-l border-zinc-200 dark:border-zinc-800">
           <div className="space-y-6 max-w-sm w-full mx-auto relative z-10">
-            <div className="space-y-2 text-center md:text-left">
-              <h2 className="text-2xl font-black uppercase tracking-widest text-[#0055ff]">
-                {isLogin ? 'SYSTEM_LOGIN' : 'CLIENT_REGISTRATION'}
+            <div className="space-y-1.5 text-center md:text-left">
+              <h2 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-white">
+                {isLogin ? 'Sign In' : 'Create Account'}
               </h2>
-              <p className="text-xs text-zinc-500 uppercase tracking-widest">
-                {isLogin ? 'Enter credentials to proceed' : 'Establish new identity'}
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                {isLogin ? 'Enter your credentials to access your profile' : 'Register for faster checkout and order tracking'}
               </p>
             </div>
 
             {error && (
-              <div className="bg-rose-500/10 border border-rose-500/30 p-4 text-rose-500 text-[10px] font-black uppercase tracking-widest text-center animate-pulse">
+              <div className="bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 p-3.5 text-rose-700 dark:text-rose-400 text-xs font-medium text-center">
                 {error}
               </div>
             )}
@@ -240,7 +241,7 @@ const CustomerPortal: React.FC<{
                   type="button" 
                   onClick={handleGoogleLogin} 
                   disabled={isSocialLoading}
-                  className="bg-white text-black py-4 text-[10px] font-black uppercase tracking-[0.2em] flex items-center justify-center gap-3 hover:bg-zinc-200 transition-colors disabled:opacity-50"
+                  className="bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-zinc-700 text-zinc-900 dark:text-white py-3.5 text-xs font-semibold flex items-center justify-center gap-3 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50 cursor-pointer"
                   title="Sign in with Google"
                 >
                   <svg viewBox="0 0 24 24" className="w-5 h-5" xmlns="http://www.w3.org/2000/svg">
@@ -249,203 +250,188 @@ const CustomerPortal: React.FC<{
                     <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" fill="#FBBC05"/>
                     <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
                   </svg>
+                  <span>Continue with Google</span>
                 </button>
               </div>
 
-              <div className="relative pt-4 pb-2">
+              <div className="relative pt-3 pb-1">
                 <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-zinc-800"></div>
+                  <div className="w-full border-t border-zinc-200 dark:border-zinc-800"></div>
                 </div>
-                <div className="relative flex justify-center text-[9px] font-black uppercase tracking-widest text-zinc-500">
-                  <span className="bg-black px-4">OR_MANUAL_ENTRY</span>
+                <div className="relative flex justify-center text-[11px] uppercase tracking-wider text-zinc-500">
+                  <span className="bg-white dark:bg-zinc-950 px-4">Or sign in manually</span>
                 </div>
               </div>
             </div>
 
-            <div className="flex border-b border-zinc-800 mb-6">
+            <div className="flex border-b border-zinc-200 dark:border-zinc-800 mb-4">
               <button 
-                className={`flex-1 pb-3 text-[10px] font-black uppercase tracking-widest transition-colors ${authMethod === 'EMAIL' ? 'text-[#0055ff] border-b-2 border-[#0055ff]' : 'text-zinc-500 hover:text-white'}`}
+                type="button"
+                className={`flex-1 pb-3 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${authMethod === 'EMAIL' ? 'text-zinc-900 dark:text-[#0055ff] border-b-2 border-zinc-900 dark:border-[#0055ff]' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
                 onClick={() => { setAuthMethod('EMAIL'); setError(''); setConfirmationResult(null); }}
               >
-                EMAIL
+                Email
               </button>
               <button 
-                className={`flex-1 pb-3 text-[10px] font-black uppercase tracking-widest transition-colors ${authMethod === 'PHONE' ? 'text-[#0055ff] border-b-2 border-[#0055ff]' : 'text-zinc-500 hover:text-white'}`}
+                type="button"
+                className={`flex-1 pb-3 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${authMethod === 'PHONE' ? 'text-zinc-900 dark:text-[#0055ff] border-b-2 border-zinc-900 dark:border-[#0055ff]' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
                 onClick={() => { setAuthMethod('PHONE'); setError(''); }}
               >
-                PHONE
+                Phone
               </button>
             </div>
 
             <div id="recaptcha-container"></div>
 
             {authMethod === 'EMAIL' ? (
-              <form onSubmit={handleEmailSubmit} className="space-y-6">
+              <form onSubmit={handleEmailSubmit} className="space-y-4">
                 {!isLogin && (
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Legal Entity Name</label>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Full Name</label>
                     <input
                       type="text"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold uppercase text-white outline-none focus:border-[#0055ff] transition-all"
-                      placeholder="FULL NAME"
+                      className="w-full bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-sm text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] transition-all"
+                      placeholder="Your full name"
                     />
                   </div>
                 )}
                 
-                <div className="space-y-2">
-                  <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Network Address (Gmail)</label>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Email Address</label>
                   <input
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value.toLowerCase())}
-                    className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all"
+                    className="w-full bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-sm text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] transition-all"
                     placeholder="email@domain.com"
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex justify-between items-center">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Security Key</label>
-                    {isLogin && <button type="button" className="text-[9px] text-zinc-600 hover:text-[#0055ff] transition-colors leading-none uppercase">Forgot_Key?</button>}
+                    <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Password</label>
+                    {isLogin && <span className="text-[11px] text-zinc-400">OTP verified on continue</span>}
                   </div>
                   <input
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] tracking-[0.2em] transition-all"
+                    className="w-full bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-sm text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] tracking-widest transition-all"
                     placeholder="••••••••"
                   />
                 </div>
 
-                <button type="submit" className="w-full bg-[#0055ff] text-white py-4 text-xs font-black uppercase tracking-[0.2em] hover:bg-white hover:text-black transition-colors">
-                  {isLogin ? 'Process_Authentication' : 'Initialize_Registration'}
+                <button type="submit" className="w-full bg-[#111111] dark:bg-[#0055ff] text-white py-3.5 text-xs font-semibold uppercase tracking-wider hover:bg-zinc-800 dark:hover:bg-white dark:hover:text-black transition-colors cursor-pointer">
+                  {isLogin ? 'Continue with Email' : 'Create Account'}
                 </button>
               </form>
             ) : (
-              <div className="space-y-6">
+              <div className="space-y-4">
                 {!isLogin && !confirmationResult && (
-                  <div className="space-y-2">
-                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Entity Name</label>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Full Name</label>
                     <input
                       type="text"
                       value={phoneName}
                       onChange={(e) => setPhoneName(e.target.value)}
-                      className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold uppercase text-white outline-none focus:border-[#0055ff] transition-all"
-                      placeholder="FULL NAME"
+                      className="w-full bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-sm text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] transition-all"
+                      placeholder="Your full name"
                     />
                   </div>
                 )}
                 {!confirmationResult ? (
                   <>
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Phone Number</label>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Phone Number</label>
                       <div className="flex gap-2">
                         <select
                           value={countryCode}
                           onChange={(e) => setCountryCode(e.target.value)}
-                          className="bg-zinc-900/50 border border-zinc-800 px-3 py-3 text-xs font-bold text-white outline-none focus:border-[#0055ff] transition-all w-[38%]"
+                          className="bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3 py-3 text-xs font-semibold text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] transition-all w-[38%]"
                         >
-                          <option className="bg-zinc-950 text-white" value="+1">🇺🇸 US (+1)</option>
-                          <option className="bg-zinc-950 text-white" value="+44">🇬🇧 UK (+44)</option>
-                          <option className="bg-zinc-950 text-white" value="+880">🇧🇩 BD (+880)</option>
-                          <option className="bg-zinc-950 text-white" value="+91">🇮🇳 IN (+91)</option>
-                          <option className="bg-zinc-950 text-white" value="+61">🇦🇺 AU (+61)</option>
-                          <option className="bg-zinc-950 text-white" value="+81">🇯🇵 JP (+81)</option>
-                          <option className="bg-zinc-950 text-white" value="+49">🇩🇪 DE (+49)</option>
-                          <option className="bg-zinc-950 text-white" value="+33">🇫🇷 FR (+33)</option>
-                          <option className="bg-zinc-950 text-white" value="+65">🇸🇬 SG (+65)</option>
-                          <option className="bg-zinc-950 text-white" value="+971">🇦🇪 AE (+971)</option>
-                          <option className="bg-zinc-950 text-white" value="+966">🇸🇦 SA (+966)</option>
-                          <option className="bg-zinc-950 text-white" value="+82">🇰🇷 KR (+82)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+880">BD (+880)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+1">US (+1)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+44">UK (+44)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+91">IN (+91)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+61">AU (+61)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+81">JP (+81)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+49">DE (+49)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+33">FR (+33)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+65">SG (+65)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+971">AE (+971)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+966">SA (+966)</option>
+                          <option className="bg-white dark:bg-zinc-950 text-zinc-900 dark:text-white" value="+82">KR (+82)</option>
                         </select>
                         <input
                           type="tel"
                           value={phoneNumber}
                           onChange={(e) => setPhoneNumber(e.target.value)}
-                          className="flex-1 bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold uppercase text-white outline-none focus:border-[#0055ff] transition-all"
-                          placeholder="123 456 7890"
+                          className="flex-1 bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-3.5 py-3 text-sm text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] transition-all"
+                          placeholder="17XX XXX XXX"
                         />
                       </div>
-                      <p className="text-[9px] text-zinc-500 uppercase tracking-tight">Enter your phone number. Drop any leading 0 if prefixed by selection.</p>
+                      <p className="text-[11px] text-zinc-500">Enter your phone number without leading zeros.</p>
                     </div>
 
                     {error && error.includes('PHONE_AUTH_NOT_ENABLED') && (
-                      <div className="bg-[#0055ff]/10 border border-[#0055ff]/30 p-5 font-mono text-[10px] text-zinc-300 space-y-4 rounded-none">
-                        <p className="text-[#0055ff] font-black uppercase tracking-widest text-[11px] border-b border-[#0055ff]/20 pb-2 flex items-center justify-between">
-                          <span>⚡ CONSOLE HANDSHAKE REQUIRED</span>
-                          <span className="w-2 h-2 rounded-full bg-[#0055ff] animate-ping"></span>
+                      <div className="bg-zinc-50 dark:bg-[#0055ff]/10 border border-zinc-200 dark:border-[#0055ff]/30 p-4 text-xs text-zinc-700 dark:text-zinc-300 space-y-3">
+                        <p className="font-semibold text-zinc-900 dark:text-[#0055ff]">Phone Authentication Setup Needed</p>
+                        <p className="leading-relaxed">
+                          Enable Phone Authentication inside your Firebase Console to send SMS verification codes.
                         </p>
-                        <p className="leading-relaxed font-bold">
-                          Phone Authentication must be enabled inside your Firebase Console to process SMS transactions.
-                        </p>
-                        <div className="space-y-2 text-zinc-400">
-                          <div>
-                            <span className="text-[#0055ff] font-bold">STEP 1:</span> Click the button below to reach your Authentication Panel directly.
-                          </div>
-                          <div>
-                            <span className="text-[#0055ff] font-bold">STEP 2:</span> Click <span className="text-white font-bold">"Add new provider"</span>, choose <span className="text-white font-bold">Phone</span>, slide the toggle to <span className="text-white font-bold">Enable</span>, and click <span className="text-white font-bold">Save</span>.
-                          </div>
-                          <div>
-                            <span className="text-[#0055ff] font-bold">STEP 3:</span> <span className="text-white">To bypass real cellular billing and skip carrier SMS locks</span>, check the Option <span className="text-white">"Phone numbers for testing"</span> and register a test phone (e.g. <span className="text-emerald-400">+8801555555555</span> with verification code <span className="text-emerald-400">123456</span>).
-                          </div>
-                        </div>
                         <a 
                           href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`}
                           target="_blank" 
                           referrerPolicy="no-referrer"
-                          className="block text-center w-full bg-[#0055ff] hover:bg-white hover:text-black py-4 font-black text-[10px] text-white uppercase tracking-widest transition-all shadow-[0_0_15px_rgba(0,85,255,0.4)]"
+                          className="block text-center w-full bg-[#111111] dark:bg-[#0055ff] text-white py-3 font-semibold text-xs uppercase tracking-wider"
                         >
-                          OPEN AUTHENTICATION PROVIDERS ↗
+                          Open Authentication Providers
                         </a>
                       </div>
                     )}
 
                     <button 
                       id="phone-send-code-btn"
+                      type="button"
                       onClick={handleSendCode} 
                       disabled={isPhoneLoading || !phoneNumber} 
-                      className="w-full relative group overflow-hidden bg-[#0055ff] text-white py-4 text-xs font-black uppercase tracking-[0.2em] transition-all duration-300 hover:bg-emerald-500 hover:text-black hover:shadow-[0_0_25px_rgba(16,185,129,0.55)] border border-[#0055ff]/45 hover:border-emerald-400 disabled:opacity-50 select-none cursor-pointer"
+                      className="w-full bg-[#111111] dark:bg-[#0055ff] text-white py-3.5 text-xs font-semibold uppercase tracking-wider hover:bg-zinc-800 dark:hover:bg-[#0044cc] transition-colors disabled:opacity-50 cursor-pointer flex items-center justify-center gap-2"
                     >
-                      <span className="absolute inset-0 bg-white/10 translate-y-full hover:translate-y-0 transition-transform duration-300 group-hover:translate-y-0"></span>
-                      <span className="relative z-10 flex items-center justify-center gap-1.5">
-                        {isPhoneLoading ? 'Requesting...' : 'Send_Verification_Code'}
-                        <svg xmlns="http://www.w3.org/2000/svg" className="w-3.5 h-3.5 transition-transform duration-300 group-hover:translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M14 5l7 7m0 0l-7 7m7-7H3" />
-                         </svg>
-                      </span>
+                      <span>{isPhoneLoading ? 'Sending...' : 'Send Verification Code'}</span>
                     </button>
                   </>
                 ) : (
                   <>
-                    <div className="bg-emerald-500/10 border border-emerald-500/30 p-4 text-emerald-500 text-[10px] font-black uppercase tracking-widest text-center rounded-sm animate-pulse">
-                      Handshake initiated. Code sent to: {sentToPhone}
+                    <div className="bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 p-3.5 text-emerald-700 dark:text-emerald-400 text-xs font-medium text-center">
+                      Code sent to: {sentToPhone}
                     </div>
-                    <div className="space-y-2">
-                      <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Verification Code</label>
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-700 dark:text-zinc-400">Verification Code</label>
                       <input
                         type="text"
                         value={verificationCode}
                         onChange={(e) => setVerificationCode(e.target.value)}
-                        className="w-full bg-zinc-900/50 border border-zinc-800 px-4 py-3 text-xs font-bold uppercase text-white outline-none focus:border-[#0055ff] tracking-[0.5em] text-center transition-all"
+                        className="w-full bg-zinc-50 dark:bg-zinc-900/50 border border-zinc-200 dark:border-zinc-800 px-4 py-3 text-sm font-semibold text-zinc-900 dark:text-white outline-none focus:border-zinc-900 dark:focus:border-[#0055ff] tracking-[0.4em] text-center transition-all"
                         placeholder="000000"
                         maxLength={6}
                       />
                     </div>
                     <button 
+                      type="button"
                       onClick={handleVerifyPhoneChallenge} 
                       disabled={isPhoneLoading || verificationCode.length !== 6} 
-                      className="w-full bg-emerald-500 text-white py-4 text-xs font-black uppercase tracking-[0.2em] hover:bg-white hover:text-black transition-colors disabled:opacity-50"
+                      className="w-full bg-emerald-600 text-white py-3.5 text-xs font-semibold uppercase tracking-wider hover:bg-emerald-700 transition-colors disabled:opacity-50 cursor-pointer"
                     >
-                       {isPhoneLoading ? 'Verifying...' : 'Verify_Code'}
+                       {isPhoneLoading ? 'Verifying...' : 'Verify Code'}
                     </button>
                     <button 
                       type="button"
                       onClick={() => setConfirmationResult(null)}
-                      className="w-full border border-zinc-800 text-zinc-500 hover:text-white py-3 text-[10px] font-black uppercase tracking-[0.1em] transition-colors"
+                      className="w-full border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white py-2.5 text-xs font-medium transition-colors cursor-pointer"
                     >
-                      ← Back (Change Phone Number)
+                      Change Phone Number
                     </button>
                   </>
                 )}
@@ -455,10 +441,10 @@ const CustomerPortal: React.FC<{
             <div className="text-center pt-2">
               <button 
                 onClick={() => { setIsLogin(!isLogin); setError(''); setConfirmationResult(null); }}
-                className="text-[10px] font-black uppercase tracking-widest text-zinc-500 hover:text-white transition-colors"
+                className="text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors cursor-pointer"
                 type="button"
               >
-                {isLogin ? 'Require an account? [REGISTER]' : 'Already established? [LOGIN]'}
+                {isLogin ? 'New customer? Create an account' : 'Already have an account? Sign in'}
               </button>
             </div>
           </div>

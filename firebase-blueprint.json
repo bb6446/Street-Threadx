@@ -36,11 +36,46 @@
         "taxCategory": { "type": "string", "enum": ["Standard", "Reduced", "Exempt"] },
         "seoTitle": { "type": "string" },
         "seoDescription": { "type": "string" },
+        "seoKeywords": { "type": "string" },
+        "ogImage": { "type": "string" },
+        "ogTitle": { "type": "string" },
+        "ogDescription": { "type": "string" },
+        "ogType": { "type": "string" },
+        "canonicalUrl": { "type": "string" },
+        "seoRobots": { "type": "string" },
         "tags": { "type": "array", "items": { "type": "string" } },
         "sales": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "name", "price", "description", "category", "images", "stock", "status"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order record with private admin internal notes",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "customerName": { "type": "string" },
+        "customerEmail": { "type": "string" },
+        "shippingAddress": { "type": "string" },
+        "billingAddress": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "SHIPPED", "DELIVERED", "CANCELLED"] },
+        "total": { "type": "number" },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "isPaid": { "type": "boolean" },
+        "paymentStatus": { "type": "string", "enum": ["PENDING_ADVANCE", "ADVANCE_VERIFIED", "FULLY_PAID", "UNPAID"] },
+        "paymentMethod": { "type": "string" },
+        "advancePaid": { "type": "number" },
+        "dueAmount": { "type": "number" },
+        "amountReceived": { "type": "number" },
+        "changeAmount": { "type": "number" },
+        "notes": { "type": "string" },
+        "internalNotes": { "type": "string", "maxLength": 2000 },
+        "internalNotesUpdatedAt": { "type": "string", "format": "date-time" },
+        "internalNotesUpdatedBy": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "customerName", "customerEmail", "status", "total"]
     },
     "Expense": {
       "title": "Expense",
@@ -106,15 +141,60 @@
     },
     "NewsletterSubscription": {
       "title": "NewsletterSubscription",
-      "description": "Customer newsletter subscription details",
+      "description": "Customer newsletter subscription details for marketing lead capture",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "subscribedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "unsubscribed"] },
+        "source": { "type": "string", "enum": ["homepage_popup", "footer"] },
+        "welcomeCode": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "email", "subscribedAt", "status"]
+    },
+    "PriceAlert": {
+      "title": "PriceAlert",
+      "description": "Customer price drop notification subscription",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
-        "email": { "type": "string" },
-        "subscribedAt": { "type": "string", "format": "date-time" },
-        "status": { "type": "string", "enum": ["active", "unsubscribed"] }
+        "userEmail": { "type": "string" },
+        "userId": { "type": "string" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "productImage": { "type": "string" },
+        "currentPrice": { "type": "number" },
+        "targetPrice": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "TRIGGERED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "triggeredAt": { "type": "string", "format": "date-time" },
+        "notifiedPrice": { "type": "number" }
       },
-      "required": ["id", "email", "subscribedAt", "status"]
+      "required": ["userEmail", "productId", "targetPrice", "status", "createdAt"]
+    },
+    "RestockAlert": {
+      "title": "RestockAlert",
+      "description": "Customer size-specific restock alert subscription for out-of-stock products",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "productImage": { "type": "string", "maxLength": 1000 },
+        "size": { "type": "string", "maxLength": 32 },
+        "color": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["ACTIVE", "NOTIFIED", "CANCELLED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "notifiedAt": { "type": "string", "format": "date-time" },
+        "restockedQty": { "type": "number" }
+      },
+      "required": ["userEmail", "productId", "size", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -149,6 +229,14 @@
     "newsletters/{subscriptionId}": {
       "schema": "NewsletterSubscription",
       "description": "E-mail newsletter subscriptions for marketing campaigns"
+    },
+    "PriceAlerts/{alertId}": {
+      "schema": "PriceAlert",
+      "description": "Customer price drop email notification subscriptions"
+    },
+    "RestockAlerts/{alertId}": {
+      "schema": "RestockAlert",
+      "description": "Customer size-specific restock notification preferences for out-of-stock products"
     },
     "config/{configId}": {
       "schema": "object",
