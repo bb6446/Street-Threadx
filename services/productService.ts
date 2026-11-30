@@ -52,7 +52,11 @@ export const subscribeToProducts = (callback: (products: Product[]) => void, isA
     
     const products: Product[] = [];
     snapshot.forEach((doc) => {
-      products.push({ id: doc.id, ...doc.data() } as Product);
+      const data = doc.data() as any;
+      const images = (data.images && Array.isArray(data.images) && data.images.length > 0 && data.images[0])
+        ? data.images
+        : ['https://images.unsplash.com/photo-1521572267360-ee0c2909d518?auto=format&fit=crop&q=80&w=800&fm=webp'];
+      products.push({ id: doc.id, ...data, images } as Product);
     });
     
     callback(products);

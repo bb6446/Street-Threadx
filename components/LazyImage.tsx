@@ -97,6 +97,12 @@ export const LazyImage: React.FC<LazyImageProps> = ({
       setIsLoaded(false);
       return;
     }
+    const ultimateFallback = 'https://images.unsplash.com/photo-1521572267360-ee0c2909d518?auto=format&fit=crop&q=80&w=800&fm=webp';
+    if (activeSrc !== ultimateFallback) {
+      setActiveSrc(ultimateFallback);
+      setIsLoaded(false);
+      return;
+    }
     setHasError(true);
     setIsLoaded(false);
     if (onError) onError(e);
